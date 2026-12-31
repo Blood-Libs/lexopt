@@ -1,0 +1,334 @@
+/// Zero-allocation raw-byte command-line parser over borrowed `[[u8]]` argv slices.
+///
+/// Complements `Parser` (`[str]`) and `BytesParser` (flat `ArgvSlice`) when the caller
+/// already holds an array or slice of raw byte slices (`[[u8]]`).
+namespace lexopt
+
+@derive(Copy, std.Eq)
+priv enum SliceBytesState {
+    Ready,
+    PendingValue { tok: u64, val_start: u64 },
+    Shorts { tok: u64, pos: u64 },
+    FinishedOpts,
+}
+
+@derive(Copy, std.Eq)
+priv enum SliceBytesLastOpt {
+    None,
+    Short(u32),
+    Long { tok: u64, end: u64 },
+}
+
+/// Zero-allocation command-line parser over borrowed `[[u8]]` raw-byte slices.
+pub struct BytesSliceParser {
+    priv args: [[u8]],
+    priv idx: u64,
+    priv state: SliceBytesState,
+    priv last_opt: SliceBytesLastOpt,
+    priv has_bin: bool,
+    priv short_equals: bool,
+}
+
+/// Creates a `BytesSliceParser` where `args[0]` is the binary name (`argv[0]`).
+@inline
+pub fn BytesSliceParser.from_iter(args: [[u8]]) -> BytesSliceParser {
+    let has_bin: bool = args.len() > 0u64
+    let start: u64 = if has_bin { 1u64 } else { 0u64 }
+    BytesSliceParser {
+        args,
+        idx: start,
+        state: SliceBytesState.Ready,
+        last_opt: SliceBytesLastOpt.None,
+        has_bin,
+        short_equals: true,
+    }
+}
+
+/// Creates a `BytesSliceParser` without a binary name (`bin_name_bytes()` returns `.None`).
+@inline
+pub fn BytesSliceParser.from_args(args: [[u8]]) -> BytesSliceParser {
+    BytesSliceParser {
+        args,
+        idx: 0u64,
+        state: SliceBytesState.Ready,
+        last_opt: SliceBytesLastOpt.None,
+        has_bin: false,
+        short_equals: true,
+    }
+}
+
+/// Convenience constructor on `Parser` for `[[u8]]` with leading binary name.
+@inline
+pub fn Parser.from_byte_slices(args: [[u8]]) -> BytesSliceParser {
+    BytesSliceParser.from_iter(args)
+}
+
+/// Convenience constructor on `Parser` for `[[u8]]` without binary name.
+@inline
+pub fn Parser.from_byte_args(args: [[u8]]) -> BytesSliceParser {
+    BytesSliceParser.from_args(args)
+}
+
+@inline
+pub fn BytesSliceParser.set_short_equals(mut p: BytesSliceParser, on: bool) {
+    p.short_equals = on
+}
+
+@inline
+pub fn BytesSliceParser.state(p: BytesSliceParser) -> ParserState {
+    match p.state {
+        SliceBytesState.Ready => ParserState.Ready,
+        SliceBytesState.PendingValue { .. } => ParserState.PendingValue,
+        SliceBytesState.Shorts { .. } => ParserState.InShorts,
+        SliceBytesState.FinishedOpts => ParserState.FinishedOpts,
+    }
+}
+
+@inline
+pub fn BytesSliceParser.bin_name_bytes(p: BytesSliceParser) -> Option<[u8]> {
+    if p.has_bin && p.args.len() > 0u64 {
+        .Some(p.args[0u64])
+    } else {
+        .None
+    }
+}
+
+pub fn BytesSliceParser.bin_name(p: BytesSliceParser) -> Option<str> {
+    if p.has_bin && p.args.len() > 0u64 {
+        .Some(bytes_to_str_lossy(p.args[0u64]))
+    } else {
+        .None
+    }
+}
+
+@inline
+pub fn BytesSliceParser.has_pending(p: BytesSliceParser) -> bool {
+    match p.state {
+        SliceBytesState.Ready | SliceBytesState.FinishedOpts => false,
+        SliceBytesState.PendingValue { .. } => true,
+        SliceBytesState.Shorts { tok, pos } => pos < p.args[tok].len(),
+    }
+}
+
+priv fn BytesSliceParser.format_last_option(p: BytesSliceParser) -> Option<str> {
+    match p.last_opt {
+        SliceBytesLastOpt.None => .None,
+        SliceBytesLastOpt.Short(ch) => .Some(format_short_option(ch)),
+        SliceBytesLastOpt.Long { tok, end } => .Some(bytes_to_str_lossy(p.args[tok][0u64..end])),
+    }
+}
+
+priv fn BytesSliceParser.raw_optional_span(mut p: BytesSliceParser) -> Option<(u64, u64, u64, bool)> {
+    match p.state {
+        SliceBytesState.PendingValue { tok, val_start } => {
+            p.state = SliceBytesState.Ready
+            .Some((tok, val_start, p.args[tok].len(), true))
+        }
+        SliceBytesState.Shorts { tok, pos } => {
+            p.state = SliceBytesState.Ready
+            let len: u64 = p.args[tok].len()
+            if pos >= len {
+                return .None
+            }
+            let start: u64 = pos
+            let had_eq: bool = false
+            if p.args[tok][start] == '=' && p.short_equals {
+                start += 1u64
+                had_eq = true
+            }
+            .Some((tok, start, len, had_eq))
+        }
+        SliceBytesState.FinishedOpts => .None,
+        SliceBytesState.Ready => .None,
+    }
+}
+
+priv fn BytesSliceParser.next_is_normal(p: BytesSliceParser) -> bool {
+    if p.idx >= p.args.len() {
+        return false
+    }
+    if p.state is SliceBytesState.FinishedOpts {
+        return true
+    }
+    let len: u64 = p.args[p.idx].len()
+    if len == 0u64 {
+        return true
+    }
+    if len == 1u64 && p.args[p.idx][0u64] == '-' {
+        return true
+    }
+    p.args[p.idx][0u64] != '-'
+}
+
+/// Gets the next option or raw positional argument, or `.None` when exhausted.
+pub fn BytesSliceParser.next(mut p: BytesSliceParser) -> Option<BytesArg> fails { Error } {
+    while true {
+        match p.state {
+            SliceBytesState.PendingValue { tok, val_start } => {
+                p.state = SliceBytesState.Ready
+                let opt: str = p.format_last_option() ?? ""
+                let end: u64 = p.args[tok].len()
+                let val: str = bytes_to_str_lossy(p.args[tok][val_start..end])
+                fail Error.UnexpectedValue { option: opt, value: val }
+            }
+            SliceBytesState.Shorts { tok, pos } => {
+                let len: u64 = p.args[tok].len()
+                if pos >= len {
+                    p.state = SliceBytesState.Ready
+                } else {
+                    let .Some(step) = first_codepoint(p.args[tok][pos..len]) else {
+                        p.state = SliceBytesState.Ready
+                        continue
+                    }
+                    if step.valid && step.ch == '=' && pos > 1u64 && p.short_equals {
+                        let opt: str = p.format_last_option() ?? ""
+                        let .Some((vt, vs, ve, _)) = p.raw_optional_span() else {
+                            fail Error.UnexpectedValue { option: opt, value: "" }
+                        }
+                        let val: str = bytes_to_str_lossy(p.args[vt][vs..ve])
+                        fail Error.UnexpectedValue { option: opt, value: val }
+                    }
+                    p.state = SliceBytesState.Shorts { tok, pos: pos + step.len }
+                    p.last_opt = SliceBytesLastOpt.Short(step.ch)
+                    return .Some(BytesArg.Short(step.ch))
+                }
+            }
+            SliceBytesState.FinishedOpts => {
+                if p.idx >= p.args.len() {
+                    return .None
+                }
+                let idx: u64 = p.idx
+                p.idx += 1u64
+                return .Some(BytesArg.Value(p.args[idx]))
+            }
+            SliceBytesState.Ready => {
+                if p.idx >= p.args.len() {
+                    return .None
+                }
+                let idx: u64 = p.idx
+                p.idx += 1u64
+                let len: u64 = p.args[idx].len()
+                if len == 2u64 && p.args[idx][0u64] == '-' && p.args[idx][1u64] == '-' {
+                    p.state = SliceBytesState.FinishedOpts
+                } else if len >= 2u64 && p.args[idx][0u64] == '-' && p.args[idx][1u64] == '-' {
+                    let eq: u64 = std.bytes.find_byte(p.args[idx], 2u64, len, '=')
+                    if eq < len {
+                        p.state = SliceBytesState.PendingValue { tok: idx, val_start: eq + 1u64 }
+                        p.last_opt = SliceBytesLastOpt.Long { tok: idx, end: eq }
+                        return .Some(BytesArg.Long(p.args[idx][2u64..eq]))
+                    }
+                    p.last_opt = SliceBytesLastOpt.Long { tok: idx, end: len }
+                    return .Some(BytesArg.Long(p.args[idx][2u64..len]))
+                } else if len > 1u64 && p.args[idx][0u64] == '-' {
+                    p.state = SliceBytesState.Shorts { tok: idx, pos: 1u64 }
+                } else {
+                    return .Some(BytesArg.Value(p.args[idx]))
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn BytesSliceParser.optional_value(mut p: BytesSliceParser) -> Option<[u8]> {
+    let .Some((tok, s, e, _)) = p.raw_optional_span() else {
+        return .None
+    }
+    .Some(p.args[tok][s..e])
+}
+
+pub fn BytesSliceParser.value(mut p: BytesSliceParser) -> [u8] fails { Error } {
+    if p.raw_optional_span() is .Some((tok, s, e, _)) {
+        return p.args[tok][s..e]
+    }
+    if p.idx < p.args.len() {
+        let idx: u64 = p.idx
+        p.idx += 1u64
+        return p.args[idx]
+    }
+    fail Error.MissingValue { option: p.format_last_option() }
+}
+
+pub fn BytesSliceParser.values(p: BytesSliceParser) -> BytesValues fails { Error } {
+    if p.has_pending() || p.next_is_normal() {
+        BytesValues { took_first: false, finished: false }
+    } else {
+        fail Error.MissingValue { option: p.format_last_option() }
+    }
+}
+
+pub fn BytesValues.next_slice(mut v: BytesValues, mut p: BytesSliceParser) -> Option<[u8]> {
+    if v.finished {
+        return .None
+    }
+    if v.took_first {
+        if !p.next_is_normal() {
+            v.finished = true
+            return .None
+        }
+        let idx: u64 = p.idx
+        p.idx += 1u64
+        return .Some(p.args[idx])
+    }
+    if p.raw_optional_span() is .Some((tok, s, e, had_eq)) {
+        if had_eq {
+            v.finished = true
+        }
+        v.took_first = true
+        return .Some(p.args[tok][s..e])
+    }
+    v.took_first = true
+    if !p.next_is_normal() {
+        v.finished = true
+        return .None
+    }
+    let idx: u64 = p.idx
+    p.idx += 1u64
+    .Some(p.args[idx])
+}
+
+pub fn BytesSliceParser.raw_args(mut p: BytesSliceParser) -> BytesRawArgs fails { Error } {
+    if p.raw_optional_span() is .Some((tok, s, e, _)) {
+        let opt: str = p.format_last_option() ?? ""
+        let val: str = bytes_to_str_lossy(p.args[tok][s..e])
+        fail Error.UnexpectedValue { option: opt, value: val }
+    }
+    BytesRawArgs { active: true }
+}
+
+@inline
+pub fn BytesSliceParser.try_raw_args(p: BytesSliceParser) -> Option<BytesRawArgs> {
+    if p.has_pending() {
+        .None
+    } else {
+        .Some(BytesRawArgs { active: true })
+    }
+}
+
+@inline
+pub fn BytesRawArgs.peek_slice(r: BytesRawArgs, p: BytesSliceParser) -> Option<[u8]> {
+    if !r.active || p.idx >= p.args.len() {
+        .None
+    } else {
+        .Some(p.args[p.idx])
+    }
+}
+
+@inline
+pub fn BytesRawArgs.next_slice(r: BytesRawArgs, mut p: BytesSliceParser) -> Option<[u8]> {
+    if !r.active || p.idx >= p.args.len() {
+        return .None
+    }
+    let idx: u64 = p.idx
+    p.idx += 1u64
+    .Some(p.args[idx])
+}
+
+@inline
+pub fn BytesRawArgs.as_slice(r: BytesRawArgs, p: BytesSliceParser) -> [[u8]] {
+    if !r.active || p.idx >= p.args.len() {
+        p.args[p.args.len()..p.args.len()]
+    } else {
+        p.args[p.idx..p.args.len()]
+    }
+}

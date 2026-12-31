@@ -1,0 +1,431 @@
+/// Pedantic unit tests for `Parser`, `Values`, `RawArgs`, `OwnedParser`, `ValueExt`,
+/// and `Error` formatting — ported from `lexopt 0.3.2` (`src/lib.rs`).
+namespace lexopt
+
+test "basic_options_and_positionals" {
+    let argv: [str; 7] = ["-n", "10", "foo", "-", "--", "baz", "-qux"]
+    let p: Parser = Parser.from_args(argv)
+    assert p.next()? == .Some(Arg.Short('n'))
+    assert parse_i32(p.value()?)? == 10i32
+    assert p.next()? == .Some(Arg.Value("foo"))
+    assert p.next()? == .Some(Arg.Value("-"))
+    assert p.next()? == .Some(Arg.Value("baz"))
+    assert p.next()? == .Some(Arg.Value("-qux"))
+    assert p.next()? == .None
+    assert p.next()? == .None
+    assert p.next()? == .None
+}
+
+test "combined_short_options" {
+    let argv: [str; 3] = ["-abc", "-fvalue", "-xfvalue"]
+    let p: Parser = Parser.from_args(argv)
+    assert p.next()? == .Some(Arg.Short('a'))
+    assert p.next()? == .Some(Arg.Short('b'))
+    assert p.next()? == .Some(Arg.Short('c'))
+    assert p.next()? == .Some(Arg.Short('f'))
+    assert p.value()? == "value"
+    assert p.next()? == .Some(Arg.Short('x'))
+    assert p.next()? == .Some(Arg.Short('f'))
+    assert p.value()? == "value"
+    assert p.next()? == .None
+}
+
+test "long_options_and_unconsumed_value" {
+    let argv: [str; 3] = ["--foo", "--bar=qux", "--foobar=qux=baz"]
+    let p: Parser = Parser.from_args(argv)
+    assert p.next()? == .Some(Arg.Long("foo"))
+    assert p.next()? == .Some(Arg.Long("bar"))
+    assert p.value()? == "qux"
+    assert p.next()? == .Some(Arg.Long("foobar"))
+    let err_msg: str = try {
+        let _ = p.next()?
+        ""
+    } catch {
+        e => e.format(),
+    }
+    assert err_msg == "unexpected argument for option '--foobar': \"qux=baz\""
+    assert p.next()? == .None
+}
+
+test "dash_arguments_and_separator" {
+    let a1: [str; 3] = ["-x", "--", "-y"]
+    let p1: Parser = Parser.from_args(a1)
+    assert p1.next()? == .Some(Arg.Short('x'))
+    assert p1.next()? == .Some(Arg.Value("-y"))
+    assert p1.next()? == .None
+
+    // "--" consumed as an option value does NOT end options
+    let p2: Parser = Parser.from_args(a1)
+    assert p2.next()? == .Some(Arg.Short('x'))
+    assert p2.value()? == "--"
+    assert p2.next()? == .Some(Arg.Short('y'))
+    assert p2.next()? == .None
+
+    // Standalone "-" is a positional value
+    let a3: [str; 3] = ["-x", "-", "-y"]
+    let p3: Parser = Parser.from_args(a3)
+    assert p3.next()? == .Some(Arg.Short('x'))
+    assert p3.next()? == .Some(Arg.Value("-"))
+    assert p3.next()? == .Some(Arg.Short('y'))
+    assert p3.next()? == .None
+
+    // '-' inside a short option cluster is a short option
+    let a4: [str; 1] = ["-x-y"]
+    let p4: Parser = Parser.from_args(a4)
+    assert p4.next()? == .Some(Arg.Short('x'))
+    assert p4.next()? == .Some(Arg.Short('-'))
+    assert p4.next()? == .Some(Arg.Short('y'))
+    assert p4.next()? == .None
+}
+
+test "missing_value_messages" {
+    let a1: [str; 1] = ["-o"]
+    let p1: Parser = Parser.from_args(a1)
+    assert p1.next()? == .Some(Arg.Short('o'))
+    let m1: str = try { let _ = p1.value()?; "" } catch { e => e.format() }
+    assert m1 == "missing argument for option '-o'"
+
+    let a2: [str; 1] = ["--out"]
+    let p2: Parser = Parser.from_args(a2)
+    assert p2.next()? == .Some(Arg.Long("out"))
+    let m2: str = try { let _ = p2.value()?; "" } catch { e => e.format() }
+    assert m2 == "missing argument for option '--out'"
+
+    let a3: [str; 0] = []
+    let p3: Parser = Parser.from_args(a3)
+    let m3: str = try { let _ = p3.value()?; "" } catch { e => e.format() }
+    assert m3 == "missing argument"
+}
+
+test "weird_args_empty_long_and_double_dash" {
+    let argv: [str; 12] = [
+        "", "--=", "--=3", "-", "-x", "--", "-", "-x", "--", "", "-", "-x",
+    ]
+    let p: Parser = Parser.from_args(argv)
+    assert p.next()? == .Some(Arg.Value(""))
+    assert p.next()? == .Some(Arg.Long(""))
+    assert p.value()? == ""
+    assert p.next()? == .Some(Arg.Long(""))
+    assert p.value()? == "3"
+    assert p.next()? == .Some(Arg.Value("-"))
+    assert p.next()? == .Some(Arg.Short('x'))
+    assert p.value()? == "--"
+    assert p.next()? == .Some(Arg.Value("-"))
+    assert p.next()? == .Some(Arg.Short('x'))
+    assert p.next()? == .Some(Arg.Value(""))
+    assert p.next()? == .Some(Arg.Value("-"))
+    assert p.next()? == .Some(Arg.Value("-x"))
+    assert p.next()? == .None
+
+    let empty: [str; 0] = []
+    let r: Parser = Parser.from_args(empty)
+    assert r.next()? == .None
+}
+
+test "unicode_short_and_long_options" {
+    let argv: [str; 4] = ["-aµ", "--µ=10", "µ", "--foo=µ"]
+    let p: Parser = Parser.from_args(argv)
+    assert p.next()? == .Some(Arg.Short('a'))
+    assert p.next()? == .Some(Arg.Short('µ'))
+    assert p.next()? == .Some(Arg.Long("µ"))
+    assert p.value()? == "10"
+    assert p.next()? == .Some(Arg.Value("µ"))
+    assert p.next()? == .Some(Arg.Long("foo"))
+    assert p.value()? == "µ"
+    assert p.next()? == .None
+
+    let e_argv: [str; 2] = ["-é", "-💣val"]
+    let pe: Parser = Parser.from_args(e_argv)
+    assert pe.next()? == .Some(Arg.Short('é'))
+    assert pe.next()? == .Some(Arg.Short('💣'))
+    assert pe.value()? == "val"
+    assert pe.next()? == .None
+}
+
+test "short_opt_equals_sign" {
+    let a1: [str; 1] = ["-a=b"]
+    let p1: Parser = Parser.from_args(a1)
+    assert p1.next()? == .Some(Arg.Short('a'))
+    assert p1.value()? == "b"
+    assert p1.next()? == .None
+
+    let p2: Parser = Parser.from_args(a1)
+    assert p2.next()? == .Some(Arg.Short('a'))
+    let e2: str = try { let _ = p2.next()?; "" } catch { e => e.format() }
+    assert e2 == "unexpected argument for option '-a': \"b\""
+    assert p2.next()? == .None
+
+    let a3: [str; 1] = ["-a="]
+    let p3: Parser = Parser.from_args(a3)
+    assert p3.next()? == .Some(Arg.Short('a'))
+    assert p3.value()? == ""
+    assert p3.next()? == .None
+
+    let p4: Parser = Parser.from_args(a3)
+    assert p4.next()? == .Some(Arg.Short('a'))
+    let e4: str = try { let _ = p4.next()?; "" } catch { e => e.format() }
+    assert e4 == "unexpected argument for option '-a': \"\""
+    assert p4.next()? == .None
+
+    let a5: [str; 1] = ["-="]
+    let p5: Parser = Parser.from_args(a5)
+    assert p5.next()? == .Some(Arg.Short('='))
+    assert p5.next()? == .None
+
+    let a6: [str; 1] = ["-=a"]
+    let p6: Parser = Parser.from_args(a6)
+    assert p6.next()? == .Some(Arg.Short('='))
+    assert p6.value()? == "a"
+    assert p6.next()? == .None
+}
+
+test "multi_values_all_cases" {
+    // Normal multi-values
+    let c1: [str; 4] = ["-a", "b", "c", "d"]
+    let c2: [str; 3] = ["-ab", "c", "d"]
+    let c3: [str; 5] = ["-a", "b", "c", "d", "--"]
+    let c4: [str; 4] = ["--a", "b", "c", "d"]
+    for k in 0u64..4u64 {
+        let p: Parser = if k == 0u64 { Parser.from_args(c1) }
+            else if k == 1u64 { Parser.from_args(c2) }
+            else if k == 2u64 { Parser.from_args(c3) }
+            else { Parser.from_args(c4) }
+        let _ = p.next()?
+        let it: Values = p.values()?
+        let vals: Vec<str> = it.collect(mut p)
+        assert vals.len() == 3u64 && vals[0u64] == "b" && vals[1u64] == "c" && vals[2u64] == "d"
+        assert it.next(mut p) == .None
+        assert p.next()? == .None
+    }
+
+    // Equals sign limits values() to 1 item
+    let e1: [str; 2] = ["-a=b", "c"]
+    let e2: [str; 2] = ["--a=b", "c"]
+    for k in 0u64..2u64 {
+        let p: Parser = if k == 0u64 { Parser.from_args(e1) } else { Parser.from_args(e2) }
+        let _ = p.next()?
+        let it: Values = p.values()?
+        let vals: Vec<str> = it.collect(mut p)
+        assert vals.len() == 1u64 && vals[0u64] == "b"
+        assert it.next(mut p) == .None
+        assert p.next()? == .Some(Arg.Value("c"))
+        assert p.next()? == .None
+    }
+
+    // Missing value cases for values()
+    let m1: [str; 1] = ["-a"]
+    let m2: [str; 1] = ["--a"]
+    let m3: [str; 2] = ["-a", "-b"]
+    let m4: [str; 3] = ["-a", "--", "b"]
+    let m5: [str; 2] = ["-a", "--"]
+    for k in 0u64..5u64 {
+        let p: Parser = if k == 0u64 { Parser.from_args(m1) }
+            else if k == 1u64 { Parser.from_args(m2) }
+            else if k == 2u64 { Parser.from_args(m3) }
+            else if k == 3u64 { Parser.from_args(m4) }
+            else { Parser.from_args(m5) }
+        let _ = p.next()?
+        let failed: bool = match try p.values() {
+            .Err(Error.MissingValue { .. }) => true,
+            _ => false,
+        }
+        assert failed
+        let _ = p.next()?
+        assert p.next()? == .None
+    }
+
+    // Empty equals value yields [""]
+    let z1: [str; 1] = ["-a="]
+    let z2: [str; 1] = ["--a="]
+    for k in 0u64..2u64 {
+        let p: Parser = if k == 0u64 { Parser.from_args(z1) } else { Parser.from_args(z2) }
+        let _ = p.next()?
+        let it: Values = p.values()?
+        let vals: Vec<str> = it.collect(mut p)
+        assert vals.len() == 1u64 && vals[0u64] == ""
+        assert p.next()? == .None
+    }
+
+    // values() does not eagerly consume the first value
+    let l1: [str; 1] = ["-a=b"]
+    let p_lazy1: Parser = Parser.from_args(l1)
+    let _ = p_lazy1.next()?
+    let _ = p_lazy1.values()?
+    assert p_lazy1.value()? == "b"
+
+    let l2: [str; 1] = ["-ab"]
+    let p_lazy2: Parser = Parser.from_args(l2)
+    let _ = p_lazy2.next()?
+    let _ = p_lazy2.values()?
+    assert p_lazy2.next()? == .Some(Arg.Short('b'))
+}
+
+test "raw_args_and_try_raw_args" {
+    let a1: [str; 4] = ["-a", "b", "c", "d"]
+    let p1: Parser = Parser.from_args(a1)
+    assert p1.try_raw_args().is_some()
+    let raw1: RawArgs = p1.raw_args()?
+    let got1: Vec<str> = raw1.collect(mut p1)
+    assert got1.len() == 4u64 && got1[0u64] == "-a" && got1[3u64] == "d"
+    assert p1.try_raw_args().is_some()
+    assert p1.next()? == .None
+    assert p1.raw_args()?.as_slice(p1).len() == 0u64
+
+    let a2: [str; 3] = ["-ab", "c", "d"]
+    let p2: Parser = Parser.from_args(a2)
+    let _ = p2.next()?
+    assert p2.try_raw_args().is_none()
+    let err2: bool = match try p2.raw_args() {
+        .Err(Error.UnexpectedValue { .. }) => true,
+        _ => false,
+    }
+    assert err2
+    let .Some(raw2) = p2.try_raw_args() else { assert false; return }
+    let got2: Vec<str> = raw2.collect(mut p2)
+    assert got2.len() == 2u64 && got2[0u64] == "c" && got2[1u64] == "d"
+    assert p2.next()? == .None
+
+    let p3: Parser = Parser.from_args(a1)
+    let raw3: RawArgs = p3.raw_args()?
+    assert raw3.next(mut p3) == .Some("-a")
+    assert raw3.next(mut p3) == .Some("b")
+    assert raw3.next(mut p3) == .Some("c")
+    assert p3.next()? == .Some(Arg.Value("d"))
+    assert p3.next()? == .None
+
+    let a4: [str; 1] = ["a"]
+    let p4: Parser = Parser.from_args(a4)
+    let raw4: RawArgs = p4.raw_args()?
+    assert raw4.peek(p4) == .Some("a")
+    assert raw4.next_if(mut p4) { _ => false } == .None
+    assert raw4.next_if(mut p4) { s => s == "a" } == .Some("a")
+    assert p4.next()? == .None
+}
+
+test "short_opt_equals_sign_disabled_and_temporary" {
+    let a1: [str; 4] = ["-d=", "-d=value", "-dvalue", "-d"]
+    let p1: Parser = Parser.from_args(a1)
+    p1.set_short_equals(false)
+    assert p1.next()? == .Some(Arg.Short('d'))
+    assert p1.value()? == "="
+    assert p1.next()? == .Some(Arg.Short('d'))
+    assert p1.value()? == "=value"
+    assert p1.next()? == .Some(Arg.Short('d'))
+    assert p1.value()? == "value"
+    assert p1.next()? == .Some(Arg.Short('d'))
+    let e1: str = try { let _ = p1.value()?; "" } catch { e => e.format() }
+    assert e1 == "missing argument for option '-d'"
+    assert p1.next()? == .None
+
+    let p2: Parser = Parser.from_args(a1)
+    p2.set_short_equals(false)
+    assert p2.next()? == .Some(Arg.Short('d'))
+    assert p2.optional_value() == .Some("=")
+    assert p2.next()? == .Some(Arg.Short('d'))
+    assert p2.optional_value() == .Some("=value")
+    assert p2.next()? == .Some(Arg.Short('d'))
+    assert p2.optional_value() == .Some("value")
+    assert p2.next()? == .Some(Arg.Short('d'))
+    assert p2.optional_value() == .None
+    assert p2.next()? == .None
+
+    // Dynamic toggling between calls
+    let a3: [str; 6] = ["-o=", "-o=", "-o=", "-o=", "-o=", "-o="]
+    let p3: Parser = Parser.from_args(a3)
+    assert p3.next()? == .Some(Arg.Short('o'))
+    p3.set_short_equals(false)
+    assert p3.next()? == .Some(Arg.Short('='))
+    p3.set_short_equals(true)
+
+    assert p3.next()? == .Some(Arg.Short('o'))
+    let e3: str = try { let _ = p3.next()?; "" } catch { e => e.format() }
+    assert e3 == "unexpected argument for option '-o': \"\""
+
+    assert p3.next()? == .Some(Arg.Short('o'))
+    p3.set_short_equals(false)
+    assert p3.value()? == "="
+    p3.set_short_equals(true)
+
+    assert p3.next()? == .Some(Arg.Short('o'))
+    assert p3.value()? == ""
+
+    assert p3.next()? == .Some(Arg.Short('o'))
+    p3.set_short_equals(false)
+    assert p3.optional_value() == .Some("=")
+    p3.set_short_equals(true)
+
+    assert p3.next()? == .Some(Arg.Short('o'))
+    assert p3.value()? == ""
+    assert p3.next()? == .None
+}
+
+test "bin_name_value_ext_errors_and_subcommands" {
+    let a1: [str; 3] = ["foo", "bar", "baz"]
+    assert Parser.from_iter(a1).bin_name() == .Some("foo")
+    assert Parser.from_args(a1).bin_name() == .None
+    let empty: [str; 0] = []
+    assert Parser.from_iter(empty).bin_name() == .None
+    let blank: [str; 1] = [""]
+    assert Parser.from_iter(blank).bin_name() == .Some("")
+
+    // ValueExt
+    assert parse_i32("-10")? == -10i32
+    assert parse_i64("-9223372036854775808")? == std.i64.MIN
+    assert parse_u64("18446744073709551615")? == std.u64.MAX
+    assert parse_f64("2.5")? == 2.5f64
+    assert parse_bool("true")? == true
+    assert parse_bool("false")? == false
+    assert parse_string("-10") == "-10"
+    let custom: i32 = parse_with<i32>("-10") { s => if s == "-10" { .Ok(0i32) } else { .Err("bad") } }?
+    assert custom == 0i32
+    let u_err: str = try { let _ = parse_u32("-10")?; "" } catch { e => e.format() }
+    assert u_err == "cannot parse argument \"-10\": invalid digit found in string"
+    let c_err: str = try {
+        let _ = parse_with<i32>("-10") { s => if s == "11" { .Ok(0i32) } else { .Err("bad") } }?
+        ""
+    } catch {
+        e => e.format(),
+    }
+    assert c_err == "cannot parse argument \"-10\": bad"
+
+    // Error formatting
+    assert Arg.Short('o').unexpected().format() == "invalid option '-o'"
+    assert Arg.Long("opt").unexpected().format() == "invalid option '--opt'"
+    assert Arg.Value("foo").unexpected().format() == "unexpected argument \"foo\""
+    assert Error.from_str("this is an error message").format() == "this is an error message"
+
+    // Subcommand + OwnedParser (`from_vec`) + state() inspection
+    let v: Vec<str> = ["cargo", "--offline", "+nightly", "install", "-j4", "--root=/opt", "ripgrep"]
+    let owned: OwnedParser = Parser.from_vec(move v)
+    let p: Parser = owned.parser()
+    assert p.bin_name() == .Some("cargo")
+    assert p.state() == ParserState.Ready
+    let offline: bool = false
+    let toolchain: str = ""
+    let jobs: u64 = 0u64
+    let root: str = ""
+    let pkg: str = ""
+    while true {
+        let .Some(arg) = p.next()? else { break }
+        match arg {
+            Arg.Long("offline") => { offline = true }
+            Arg.Value(val) if val.starts_with("+") => { toolchain = val[1u64..val.len()].clone() }
+            Arg.Value("install") => {
+                while true {
+                    let .Some(sub) = p.next()? else { break }
+                    match sub {
+                        Arg.Short('j') | Arg.Long("jobs") => { jobs = parse_u64(p.value()?)? }
+                        Arg.Long("root") => {
+                            assert p.state() == ParserState.PendingValue
+                            root = parse_string(p.value()?)
+                        }
+                        Arg.Value(k) => { pkg = parse_string(k) }
+                        _ => fail sub.unexpected(),
+                    }
+                }
+            }
+            _ => fail arg.unexpected(),
+        }
+    }
+    assert offline && toolchain == "nightly" && jobs == 4u64 && root == "/opt" && pkg == "ripgrep"
+}

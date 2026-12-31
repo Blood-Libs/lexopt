@@ -1,0 +1,148 @@
+/// Additional pedantic edge cases from `lexopt 0.3.2`: `short_equals(false)` with
+/// `next()` and `values()`, `values()` with `"-"` and after `"--"`, `nonstandard`
+/// `-123` parsing via `try_raw_args()`, `posixly_correct` pattern, and `ValueExt`
+/// boundary / overflow error checks.
+namespace lexopt
+
+test "short_equals_disabled_next_and_values" {
+    let a1: [str; 5] = ["-d=", "-d=v", "-dv", "-d", "-="]
+    let p1: Parser = Parser.from_args(a1)
+    p1.set_short_equals(false)
+    assert p1.next()? == .Some(Arg.Short('d'))
+    assert p1.next()? == .Some(Arg.Short('='))
+    assert p1.next()? == .Some(Arg.Short('d'))
+    assert p1.next()? == .Some(Arg.Short('='))
+    assert p1.next()? == .Some(Arg.Short('v'))
+    assert p1.next()? == .Some(Arg.Short('d'))
+    assert p1.next()? == .Some(Arg.Short('v'))
+    assert p1.next()? == .Some(Arg.Short('d'))
+    assert p1.next()? == .Some(Arg.Short('='))
+    assert p1.next()? == .None
+
+    let a2: [str; 8] = ["-d", "1", "2", "-d1", "2", "-d=1", "2", "-d="]
+    let p2: Parser = Parser.from_args(a2)
+    p2.set_short_equals(false)
+
+    assert p2.next()? == .Some(Arg.Short('d'))
+    let it1: Values = p2.values()?
+    let v1: Vec<str> = it1.collect(mut p2)
+    assert v1.len() == 2u64 && v1[0u64] == "1" && v1[1u64] == "2"
+
+    assert p2.next()? == .Some(Arg.Short('d'))
+    let it2: Values = p2.values()?
+    let v2: Vec<str> = it2.collect(mut p2)
+    assert v2.len() == 2u64 && v2[0u64] == "1" && v2[1u64] == "2"
+
+    assert p2.next()? == .Some(Arg.Short('d'))
+    let it3: Values = p2.values()?
+    let v3: Vec<str> = it3.collect(mut p2)
+    assert v3.len() == 2u64 && v3[0u64] == "=1" && v3[1u64] == "2"
+
+    assert p2.next()? == .Some(Arg.Short('d'))
+    let it4: Values = p2.values()?
+    let v4: Vec<str> = it4.collect(mut p2)
+    assert v4.len() == 1u64 && v4[0u64] == "="
+
+    assert p2.next()? == .None
+}
+
+test "values_single_dash_and_after_double_dash" {
+    // Standalone "-" is allowed as a normal value inside values()
+    let a1: [str; 4] = ["-f", "-", "file.txt", "-v"]
+    let p1: Parser = Parser.from_args(a1)
+    assert p1.next()? == .Some(Arg.Short('f'))
+    let it1: Values = p1.values()?
+    let v1: Vec<str> = it1.collect(mut p1)
+    assert v1.len() == 2u64 && v1[0u64] == "-" && v1[1u64] == "file.txt"
+    assert p1.next()? == .Some(Arg.Short('v'))
+    assert p1.next()? == .None
+
+    // After "--" (FinishedOpts), values() treats dash-prefixed tokens as normal values
+    let a2: [str; 4] = ["--", "first", "-second", "--third"]
+    let p2: Parser = Parser.from_args(a2)
+    assert p2.next()? == .Some(Arg.Value("first"))
+    assert p2.state() == ParserState.FinishedOpts
+    let it2: Values = p2.values()?
+    let v2: Vec<str> = it2.collect(mut p2)
+    assert v2.len() == 2u64 && v2[0u64] == "-second" && v2[1u64] == "--third"
+    assert p2.next()? == .None
+}
+
+test "nonstandard_dash_number_and_posixly_correct" {
+    // Nonstandard `-13` parsed via try_raw_args() + peek() + next()
+    let a1: [str; 4] = ["-v", "-13", "-x", "done"]
+    let p1: Parser = Parser.from_args(a1)
+    let saw_v: bool = false
+    let saw_x: bool = false
+    let dash_num: u64 = 0u64
+    let pos_val: str = ""
+    while true {
+        let handled: bool = false
+        if p1.try_raw_args() is .Some(raw) {
+            if raw.peek(p1) is .Some(tok) {
+                if tok.len() >= 2u64 && tok.byte(0u64) == '-' && tok.byte(1u64) >= '0' && tok.byte(1u64) <= '9' {
+                    let parsed: u64 = parse_u64(tok[1u64..tok.len()])?
+                    dash_num = parsed
+                    let _ = raw.next(mut p1)
+                    handled = true
+                }
+            }
+        }
+        if handled { continue }
+        let .Some(arg) = p1.next()? else { break }
+        match arg {
+            Arg.Short('v') => { saw_v = true }
+            Arg.Short('x') => { saw_x = true }
+            Arg.Value(v) => { pos_val = v.to_owned() }
+            _ => fail arg.unexpected(),
+        }
+    }
+    assert saw_v && saw_x && dash_num == 13u64 && pos_val == "done"
+
+    // POSIXLY_CORRECT: stop parsing options upon first positional argument
+    let a2: [str; 5] = ["-x", "echo", "-n", "--flag", "hello"]
+    let p2: Parser = Parser.from_args(a2)
+    let opt_x: bool = false
+    let prog: str = ""
+    let rest: Vec<str> = []
+    while true {
+        let .Some(arg) = p2.next()? else { break }
+        match arg {
+            Arg.Short('x') => { opt_x = true }
+            Arg.Value(v) => {
+                prog = v.to_owned()
+                rest = p2.raw_args()?.collect(mut p2)
+            }
+            _ => fail arg.unexpected(),
+        }
+    }
+    assert opt_x && prog == "echo" && rest.len() == 3u64 && rest[0u64] == "-n" && rest[1u64] == "--flag"
+}
+
+test "value_ext_overflow_and_boundary_errors" {
+    let e_empty: str = try { let _ = parse_i64("")?; "" } catch { e => e.format() }
+    assert e_empty == "cannot parse argument \"\": cannot parse integer from empty string"
+
+    let e_u_ovf: str = try { let _ = parse_u64("99999999999999999999999")?; "" } catch { e => e.format() }
+    assert e_u_ovf == "cannot parse argument \"99999999999999999999999\": number too large to fit in target type"
+
+    let e_i32_lo: str = try { let _ = parse_i32("-3000000000")?; "" } catch { e => e.format() }
+    assert e_i32_lo == "cannot parse argument \"-3000000000\": number too small to fit in target type"
+
+    let e_u16_hi: str = try { let _ = parse_u16("70000")?; "" } catch { e => e.format() }
+    assert e_u16_hi == "cannot parse argument \"70000\": number too large to fit in target type"
+
+    let e_bool: str = try { let _ = parse_bool("yes")?; "" } catch { e => e.format() }
+    assert e_bool == "cannot parse argument \"yes\": provided string was not `true` or `false`"
+
+    let e_flt: str = try { let _ = parse_f64("not_a_float")?; "" } catch { e => e.format() }
+    assert e_flt == "cannot parse argument \"not_a_float\": invalid float literal"
+
+    // Companion ValueExt dispatch
+    assert ValueExt.parse_i64("-42")? == -42i64
+    assert ValueExt.parse_u64("+42")? == 42u64
+    assert ValueExt.parse_u16("65535")? == 65535u16
+    assert ValueExt.parse_f64("0.125")? == 0.125f64
+    assert ValueExt.parse_bool("false")? == false
+    assert ValueExt.parse_string("ok") == "ok"
+}

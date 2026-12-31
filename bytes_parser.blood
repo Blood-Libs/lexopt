@@ -1,0 +1,427 @@
+/// Zero-allocation raw-byte POSIX/GNU command-line parser (`BytesParser`) over flat
+/// packed `ArgvSlice` buffers (and `ByteSlicesParser` over `[[u8]]` slices).
+///
+/// Handles arbitrary non-UTF-8 byte sequences with exact Unix `OsString` semantics in
+/// `caps: []` Blood: short option invalid UTF-8 yields `U+FFFD` per RFC 3629 maximal
+/// subpart, while positional values and option values preserve raw bytes untouched.
+namespace lexopt
+
+@derive(Copy, std.Eq)
+priv enum BytesState {
+    Ready,
+    PendingValue { start: u64, end: u64 },
+    Shorts { start: u64, pos: u64, end: u64 },
+    FinishedOpts,
+}
+
+@derive(Copy, std.Eq)
+priv enum BytesLastOpt {
+    None,
+    Short(u32),
+    Long { start: u64, end: u64 },
+}
+
+/// Zero-allocation raw-byte command-line parser over a flat packed `ArgvSlice`.
+///
+/// Supports `[len: u32 LE]`, `[len: u16 LE]`, NUL-delimited (`/proc/self/cmdline`),
+/// and explicit `[ArgSpan]` tables with zero heap allocations.
+pub struct BytesParser {
+    priv argv: ArgvSlice,
+    priv cursor: u64,
+    priv state: BytesState,
+    priv last_opt: BytesLastOpt,
+    priv has_bin: bool,
+    priv bin_start: u64,
+    priv bin_end: u64,
+    priv short_equals: bool,
+}
+
+/// Peeks the next `(start, end, next_cursor)` token span in `argv` starting at `cursor`.
+@inline
+priv fn argv_peek_span(argv: ArgvSlice, cursor: u64) -> Option<(u64, u64, u64)> {
+    let n: u64 = argv.buf.len()
+    match argv.enc {
+        ArgvEncoding.LengthPrefixedU32 => {
+            if cursor + 4u64 > n {
+                return .None
+            }
+            let len: u64 = std.bytes.load_u32_le(argv.buf, cursor).to_u64()
+            let start: u64 = cursor + 4u64
+            if len > n - start {
+                return .None
+            }
+            .Some((start, start + len, start + len))
+        }
+        ArgvEncoding.LengthPrefixedU16 => {
+            if cursor + 2u64 > n {
+                return .None
+            }
+            let len: u64 = std.bytes.load_u16_le(argv.buf, cursor).to_u64()
+            let start: u64 = cursor + 2u64
+            if len > n - start {
+                return .None
+            }
+            .Some((start, start + len, start + len))
+        }
+        ArgvEncoding.NulDelimited => {
+            if cursor >= n {
+                return .None
+            }
+            let nul: u64 = std.bytes.find_byte(argv.buf, cursor, n, 0u8)
+            let next_c: u64 = if nul < n { nul + 1u64 } else { n }
+            .Some((cursor, nul, next_c))
+        }
+        ArgvEncoding.Spans => {
+            let .Some(spans) = argv.spans else {
+                return .None
+            }
+            if cursor >= spans.len() {
+                return .None
+            }
+            let sp: ArgSpan = spans[cursor]
+            let start: u64 = sp.off.to_u64()
+            let len: u64 = sp.len.to_u64()
+            if start > n || len > n - start {
+                return .None
+            }
+            .Some((start, start + len, cursor + 1u64))
+        }
+    }
+}
+
+/// Creates a `BytesParser` where the first item in `argv` is the binary name (`argv[0]`).
+pub fn BytesParser.from_flat_argv(argv: ArgvSlice) -> BytesParser {
+    match argv_peek_span(argv, 0u64) {
+        .Some((s, e, next_c)) => BytesParser {
+            argv,
+            cursor: next_c,
+            state: BytesState.Ready,
+            last_opt: BytesLastOpt.None,
+            has_bin: true,
+            bin_start: s,
+            bin_end: e,
+            short_equals: true,
+        },
+        .None => BytesParser {
+            argv,
+            cursor: 0u64,
+            state: BytesState.Ready,
+            last_opt: BytesLastOpt.None,
+            has_bin: false,
+            bin_start: 0u64,
+            bin_end: 0u64,
+            short_equals: true,
+        },
+    }
+}
+
+/// Creates a `BytesParser` over `argv` without a leading binary name (`bin_name` is `.None`).
+@inline
+pub fn BytesParser.from_flat_args(argv: ArgvSlice) -> BytesParser {
+    BytesParser {
+        argv,
+        cursor: 0u64,
+        state: BytesState.Ready,
+        last_opt: BytesLastOpt.None,
+        has_bin: false,
+        bin_start: 0u64,
+        bin_end: 0u64,
+        short_equals: true,
+    }
+}
+
+/// Configures whether `-o=value` strips the leading `=` for short options (default `true`).
+@inline
+pub fn BytesParser.set_short_equals(mut p: BytesParser, on: bool) {
+    p.short_equals = on
+}
+
+/// Returns whether `-o=value` equals-sign parsing is currently enabled.
+@inline
+pub fn BytesParser.short_equals(p: BytesParser) -> bool {
+    p.short_equals
+}
+
+/// Returns the current parser state for inspection.
+@inline
+pub fn BytesParser.state(p: BytesParser) -> ParserState {
+    match p.state {
+        BytesState.Ready => ParserState.Ready,
+        BytesState.PendingValue { .. } => ParserState.PendingValue,
+        BytesState.Shorts { .. } => ParserState.InShorts,
+        BytesState.FinishedOpts => ParserState.FinishedOpts,
+    }
+}
+
+/// Returns the raw binary name bytes (`argv[0]`), or `.None`. Zero heap allocations.
+@inline
+pub fn BytesParser.bin_name_bytes(p: BytesParser) -> Option<[u8]> {
+    if p.has_bin {
+        .Some(p.argv.buf[p.bin_start..p.bin_end])
+    } else {
+        .None
+    }
+}
+
+/// Returns the lossily UTF-8 decoded binary name (`argv[0]`), matching `lexopt::Parser::bin_name`.
+pub fn BytesParser.bin_name(p: BytesParser) -> Option<str> {
+    if p.has_bin {
+        .Some(bytes_to_str_lossy(p.argv.buf[p.bin_start..p.bin_end]))
+    } else {
+        .None
+    }
+}
+
+/// Returns `true` iff an attached value or short-option cluster remainder is pending.
+@inline
+pub fn BytesParser.has_pending(p: BytesParser) -> bool {
+    match p.state {
+        BytesState.Ready | BytesState.FinishedOpts => false,
+        BytesState.PendingValue { .. } => true,
+        BytesState.Shorts { pos, end, .. } => pos < end,
+    }
+}
+
+priv fn BytesParser.format_last_option(p: BytesParser) -> Option<str> {
+    match p.last_opt {
+        BytesLastOpt.None => .None,
+        BytesLastOpt.Short(ch) => .Some(format_short_option(ch)),
+        BytesLastOpt.Long { start, end } => .Some(bytes_to_str_lossy(p.argv.buf[start..end])),
+    }
+}
+
+priv fn BytesParser.raw_optional_span(mut p: BytesParser) -> Option<(u64, u64, bool)> {
+    match p.state {
+        BytesState.PendingValue { start, end } => {
+            p.state = BytesState.Ready
+            .Some((start, end, true))
+        }
+        BytesState.Shorts { pos, end, .. } => {
+            p.state = BytesState.Ready
+            if pos >= end {
+                return .None
+            }
+            let s: u64 = pos
+            let had_eq: bool = false
+            if p.argv.buf[s] == '=' && p.short_equals {
+                s += 1u64
+                had_eq = true
+            }
+            .Some((s, end, had_eq))
+        }
+        BytesState.FinishedOpts => .None,
+        BytesState.Ready => .None,
+    }
+}
+
+priv fn BytesParser.next_is_normal(p: BytesParser) -> bool {
+    let .Some((s, e, _)) = argv_peek_span(p.argv, p.cursor) else {
+        return false
+    }
+    if p.state is BytesState.FinishedOpts {
+        return true
+    }
+    let len: u64 = e - s
+    if len == 0u64 {
+        return true
+    }
+    if len == 1u64 && p.argv.buf[s] == '-' {
+        return true
+    }
+    p.argv.buf[s] != '-'
+}
+
+/// Gets the next option or raw positional argument, or `.None` when exhausted.
+///
+/// Zero heap allocations on all non-error paths.
+pub fn BytesParser.next(mut p: BytesParser) -> Option<BytesArg> fails { Error } {
+    while true {
+        match p.state {
+            BytesState.PendingValue { start, end } => {
+                p.state = BytesState.Ready
+                let opt: str = p.format_last_option() ?? ""
+                let val: str = bytes_to_str_lossy(p.argv.buf[start..end])
+                fail Error.UnexpectedValue { option: opt, value: val }
+            }
+            BytesState.Shorts { start, pos, end } => {
+                if pos >= end {
+                    p.state = BytesState.Ready
+                } else {
+                    let .Some(step) = first_codepoint(p.argv.buf[pos..end]) else {
+                        p.state = BytesState.Ready
+                        continue
+                    }
+                    if step.valid && step.ch == '=' && pos > start + 1u64 && p.short_equals {
+                        let opt: str = p.format_last_option() ?? ""
+                        let .Some((vs, ve, _)) = p.raw_optional_span() else {
+                            fail Error.UnexpectedValue { option: opt, value: "" }
+                        }
+                        let val: str = bytes_to_str_lossy(p.argv.buf[vs..ve])
+                        fail Error.UnexpectedValue { option: opt, value: val }
+                    }
+                    p.state = BytesState.Shorts { start, pos: pos + step.len, end }
+                    p.last_opt = BytesLastOpt.Short(step.ch)
+                    return .Some(BytesArg.Short(step.ch))
+                }
+            }
+            BytesState.FinishedOpts => {
+                let .Some((s, e, next_c)) = argv_peek_span(p.argv, p.cursor) else {
+                    return .None
+                }
+                p.cursor = next_c
+                return .Some(BytesArg.Value(p.argv.buf[s..e]))
+            }
+            BytesState.Ready => {
+                let .Some((s, e, next_c)) = argv_peek_span(p.argv, p.cursor) else {
+                    return .None
+                }
+                p.cursor = next_c
+                let len: u64 = e - s
+                if len == 2u64 && p.argv.buf[s] == '-' && p.argv.buf[s + 1u64] == '-' {
+                    p.state = BytesState.FinishedOpts
+                } else if len >= 2u64 && p.argv.buf[s] == '-' && p.argv.buf[s + 1u64] == '-' {
+                    let eq: u64 = std.bytes.find_byte(p.argv.buf, s + 2u64, e, '=')
+                    if eq < e {
+                        p.state = BytesState.PendingValue { start: eq + 1u64, end: e }
+                        p.last_opt = BytesLastOpt.Long { start: s, end: eq }
+                        return .Some(BytesArg.Long(p.argv.buf[s + 2u64..eq]))
+                    }
+                    p.last_opt = BytesLastOpt.Long { start: s, end: e }
+                    return .Some(BytesArg.Long(p.argv.buf[s + 2u64..e]))
+                } else if len > 1u64 && p.argv.buf[s] == '-' {
+                    p.state = BytesState.Shorts { start: s, pos: s + 1u64, end: e }
+                } else {
+                    return .Some(BytesArg.Value(p.argv.buf[s..e]))
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Gets an attached raw byte value only, or `.None` if none is attached. Zero allocations.
+pub fn BytesParser.optional_value(mut p: BytesParser) -> Option<[u8]> {
+    let .Some((s, e, _)) = p.raw_optional_span() else {
+        return .None
+    }
+    .Some(p.argv.buf[s..e])
+}
+
+/// Gets a raw byte value for the current option (attached or next element). Zero allocations.
+pub fn BytesParser.value(mut p: BytesParser) -> [u8] fails { Error } {
+    if p.raw_optional_span() is .Some((s, e, _)) {
+        return p.argv.buf[s..e]
+    }
+    if argv_peek_span(p.argv, p.cursor) is .Some((s, e, next_c)) {
+        p.cursor = next_c
+        return p.argv.buf[s..e]
+    }
+    fail Error.MissingValue { option: p.format_last_option() }
+}
+
+/// Returns a lazy multi-value `BytesValues` cursor without eagerly consuming any argument.
+pub fn BytesParser.values(p: BytesParser) -> BytesValues fails { Error } {
+    if p.has_pending() || p.next_is_normal() {
+        BytesValues { took_first: false, finished: false }
+    } else {
+        fail Error.MissingValue { option: p.format_last_option() }
+    }
+}
+
+/// Yields the next raw byte slice value in a `BytesValues` sequence. Zero allocations.
+pub fn BytesValues.next(mut v: BytesValues, mut p: BytesParser) -> Option<[u8]> {
+    if v.finished {
+        return .None
+    }
+    if v.took_first {
+        if !p.next_is_normal() {
+            v.finished = true
+            return .None
+        }
+        let .Some((s, e, next_c)) = argv_peek_span(p.argv, p.cursor) else {
+            v.finished = true
+            return .None
+        }
+        p.cursor = next_c
+        return .Some(p.argv.buf[s..e])
+    }
+    if p.raw_optional_span() is .Some((s, e, had_eq)) {
+        if had_eq {
+            v.finished = true
+        }
+        v.took_first = true
+        return .Some(p.argv.buf[s..e])
+    }
+    v.took_first = true
+    if !p.next_is_normal() {
+        v.finished = true
+        return .None
+    }
+    let .Some((s, e, next_c)) = argv_peek_span(p.argv, p.cursor) else {
+        v.finished = true
+        return .None
+    }
+    p.cursor = next_c
+    .Some(p.argv.buf[s..e])
+}
+
+/// Returns a `BytesRawArgs` cursor over remaining raw byte arguments.
+pub fn BytesParser.raw_args(mut p: BytesParser) -> BytesRawArgs fails { Error } {
+    if p.raw_optional_span() is .Some((s, e, _)) {
+        let opt: str = p.format_last_option() ?? ""
+        let val: str = bytes_to_str_lossy(p.argv.buf[s..e])
+        fail Error.UnexpectedValue { option: opt, value: val }
+    }
+    BytesRawArgs { active: true }
+}
+
+/// Returns `.Some(BytesRawArgs)` iff nothing is pending, without consuming on `.None`.
+@inline
+pub fn BytesParser.try_raw_args(p: BytesParser) -> Option<BytesRawArgs> {
+    if p.has_pending() {
+        .None
+    } else {
+        .Some(BytesRawArgs { active: true })
+    }
+}
+
+/// Peeks the next raw byte argument without advancing `p`. Zero allocations.
+@inline
+pub fn BytesRawArgs.peek(r: BytesRawArgs, p: BytesParser) -> Option<[u8]> {
+    if !r.active {
+        return .None
+    }
+    let .Some((s, e, _)) = argv_peek_span(p.argv, p.cursor) else {
+        return .None
+    }
+    .Some(p.argv.buf[s..e])
+}
+
+/// Consumes and returns the next raw byte argument. Zero allocations.
+@inline
+pub fn BytesRawArgs.next(r: BytesRawArgs, mut p: BytesParser) -> Option<[u8]> {
+    if !r.active {
+        return .None
+    }
+    let .Some((s, e, next_c)) = argv_peek_span(p.argv, p.cursor) else {
+        return .None
+    }
+    p.cursor = next_c
+    .Some(p.argv.buf[s..e])
+}
+
+/// Consumes and returns the next raw byte argument iff `pred` returns `true`.
+pub fn BytesRawArgs.next_if(r: BytesRawArgs, mut p: BytesParser, pred: [u8] -> bool) -> Option<[u8]> {
+    if !r.active {
+        return .None
+    }
+    let .Some((s, e, next_c)) = argv_peek_span(p.argv, p.cursor) else {
+        return .None
+    }
+    if pred(p.argv.buf[s..e]) {
+        p.cursor = next_c
+        .Some(p.argv.buf[s..e])
+    } else {
+        .None
+    }
+}

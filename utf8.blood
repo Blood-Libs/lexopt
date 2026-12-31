@@ -1,0 +1,355 @@
+/// UTF-8 maximal-subpart decoding, lossy formatting, and byte comparison helpers.
+///
+/// Matches RFC 3629 / Rust `Utf8Error::error_len()` semantics identically so short
+/// option chains containing invalid UTF-8 advance with exact `lexopt 0.3.2` parity.
+namespace lexopt
+
+/// Unicode replacement character (`U+FFFD`, `''`).
+pub const REPLACEMENT_CHAR: u32 = 0xFFFDu32
+
+/// Result of decoding the leading UTF-8 code point (or maximal ill-formed subpart)
+/// from a raw byte slice.
+@derive(Copy, std.Eq, std.Show)
+pub struct CodepointStep {
+    /// Decoded Unicode scalar, or `REPLACEMENT_CHAR` (`0xFFFD`) when invalid.
+    pub ch: u32,
+    /// Number of bytes consumed (1..=4 for valid scalars; 1..=3 for invalid subparts).
+    pub len: u64,
+    /// `true` when the leading bytes formed a valid UTF-8 scalar.
+    pub valid: bool,
+    /// `true` when an otherwise valid multi-byte prefix ended at EOF (`error_len() == None`).
+    pub truncated: bool,
+}
+
+/// Decodes the first UTF-8 scalar (or maximal ill-formed subpart) in `bytes`.
+///
+/// Returns `.None` iff `bytes` is empty. Never allocates.
+@inline
+@overflow(wrap)
+pub fn first_codepoint(bytes: [u8]) -> Option<CodepointStep> {
+    let n: u64 = bytes.len()
+    if n == 0u64 {
+        return .None
+    }
+    let b0: u8 = bytes[0u64]
+    if b0 < 0x80u8 {
+        return .Some(CodepointStep {
+            ch: b0.to_u32(),
+            len: 1u64,
+            valid: true,
+            truncated: false,
+        })
+    }
+    if b0 < 0xC2u8 || b0 > 0xF4u8 {
+        return .Some(CodepointStep {
+            ch: REPLACEMENT_CHAR,
+            len: 1u64,
+            valid: false,
+            truncated: false,
+        })
+    }
+    if b0 < 0xE0u8 {
+        if n < 2u64 {
+            return .Some(CodepointStep {
+                ch: REPLACEMENT_CHAR,
+                len: n,
+                valid: false,
+                truncated: true,
+            })
+        }
+        let b1: u8 = bytes[1u64]
+        if (b1 & 0xC0u8) != 0x80u8 {
+            return .Some(CodepointStep {
+                ch: REPLACEMENT_CHAR,
+                len: 1u64,
+                valid: false,
+                truncated: false,
+            })
+        }
+        let cp: u32 = ((b0.to_u32() & 0x1Fu32) << 6u32) | (b1.to_u32() & 0x3Fu32)
+        return .Some(CodepointStep {
+            ch: cp,
+            len: 2u64,
+            valid: true,
+            truncated: false,
+        })
+    }
+    if b0 < 0xF0u8 {
+        if n < 2u64 {
+            return .Some(CodepointStep {
+                ch: REPLACEMENT_CHAR,
+                len: n,
+                valid: false,
+                truncated: true,
+            })
+        }
+        let b1: u8 = bytes[1u64]
+        let lo2: u8 = if b0 == 0xE0u8 { 0xA0u8 } else { 0x80u8 }
+        let hi2: u8 = if b0 == 0xEDu8 { 0x9Fu8 } else { 0xBFu8 }
+        if b1 < lo2 || b1 > hi2 {
+            return .Some(CodepointStep {
+                ch: REPLACEMENT_CHAR,
+                len: 1u64,
+                valid: false,
+                truncated: false,
+            })
+        }
+        if n < 3u64 {
+            return .Some(CodepointStep {
+                ch: REPLACEMENT_CHAR,
+                len: n,
+                valid: false,
+                truncated: true,
+            })
+        }
+        let b2: u8 = bytes[2u64]
+        if (b2 & 0xC0u8) != 0x80u8 {
+            return .Some(CodepointStep {
+                ch: REPLACEMENT_CHAR,
+                len: 2u64,
+                valid: false,
+                truncated: false,
+            })
+        }
+        let cp: u32 = ((b0.to_u32() & 0x0Fu32) << 12u32)
+            | ((b1.to_u32() & 0x3Fu32) << 6u32)
+            | (b2.to_u32() & 0x3Fu32)
+        return .Some(CodepointStep {
+            ch: cp,
+            len: 3u64,
+            valid: true,
+            truncated: false,
+        })
+    }
+    // 4-byte sequence: 0xF0..=0xF4
+    if n < 2u64 {
+        return .Some(CodepointStep {
+            ch: REPLACEMENT_CHAR,
+            len: n,
+            valid: false,
+            truncated: true,
+        })
+    }
+    let b1: u8 = bytes[1u64]
+    let lo2: u8 = if b0 == 0xF0u8 { 0x90u8 } else { 0x80u8 }
+    let hi2: u8 = if b0 == 0xF4u8 { 0x8Fu8 } else { 0xBFu8 }
+    if b1 < lo2 || b1 > hi2 {
+        return .Some(CodepointStep {
+            ch: REPLACEMENT_CHAR,
+            len: 1u64,
+            valid: false,
+            truncated: false,
+        })
+    }
+    if n < 3u64 {
+        return .Some(CodepointStep {
+            ch: REPLACEMENT_CHAR,
+            len: n,
+            valid: false,
+            truncated: true,
+        })
+    }
+    let b2: u8 = bytes[2u64]
+    if (b2 & 0xC0u8) != 0x80u8 {
+        return .Some(CodepointStep {
+            ch: REPLACEMENT_CHAR,
+            len: 2u64,
+            valid: false,
+            truncated: false,
+        })
+    }
+    if n < 4u64 {
+        return .Some(CodepointStep {
+            ch: REPLACEMENT_CHAR,
+            len: n,
+            valid: false,
+            truncated: true,
+        })
+    }
+    let b3: u8 = bytes[3u64]
+    if (b3 & 0xC0u8) != 0x80u8 {
+        return .Some(CodepointStep {
+            ch: REPLACEMENT_CHAR,
+            len: 3u64,
+            valid: false,
+            truncated: false,
+        })
+    }
+    let cp: u32 = ((b0.to_u32() & 0x07u32) << 18u32)
+        | ((b1.to_u32() & 0x3Fu32) << 12u32)
+        | ((b2.to_u32() & 0x3Fu32) << 6u32)
+        | (b3.to_u32() & 0x3Fu32)
+    .Some(CodepointStep {
+        ch: cp,
+        len: 4u64,
+        valid: true,
+        truncated: false,
+    })
+}
+
+priv const HEX_UPPER: [u8; 16] = [
+    '0', '1', '2', '3', '4', '5', '6', '7',
+    '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',
+]
+
+priv const HEX_LOWER: [u8; 16] = [
+    '0', '1', '2', '3', '4', '5', '6', '7',
+    '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+]
+
+/// Fast byte-slice equality using 8-byte SWAR loads. Zero allocations.
+@inline
+@overflow(wrap)
+pub fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    let n: u64 = a.len()
+    if n != b.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while n >= 8u64 && i <= n - 8u64 {
+        if std.bytes.load_u64_le(a, i) != std.bytes.load_u64_le(b, i) {
+            return false
+        }
+        i += 8u64
+    }
+    while i < n {
+        if a[i] != b[i] {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Appends `bytes` to `out` with invalid UTF-8 maximal subparts replaced by `U+FFFD`.
+/// Zero allocations when `out` already has sufficient capacity.
+pub fn push_utf8_lossy(mut out: std.bytes.Bytes, bytes: [u8]) {
+    let n: u64 = bytes.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        if bytes[pos] < 0x80u8 {
+            let start: u64 = pos
+            pos += 1u64
+            while pos < n && bytes[pos] < 0x80u8 {
+                pos += 1u64
+            }
+            out.push_bytes(bytes[start..pos])
+        } else {
+            let .Some(step) = first_codepoint(bytes[pos..n]) else { break }
+            if step.valid {
+                out.push_bytes(bytes[pos..pos + step.len])
+            } else {
+                out.push_byte(0xEFu8)
+                out.push_byte(0xBFu8)
+                out.push_byte(0xBDu8)
+            }
+            pos += step.len
+        }
+    }
+}
+
+/// Converts raw bytes into an owned UTF-8 `str`, replacing invalid subsequences with `U+FFFD`.
+pub fn bytes_to_str_lossy(bytes: [u8]) -> str {
+    if std.bytes.is_valid_utf8(bytes) {
+        return std.bytes.to_str(bytes) ?? ""
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len() + 8u64)
+    push_utf8_lossy(mut out, bytes)
+    out.to_str() ?? ""
+}
+
+/// Checks whether `raw` lossily decoded as UTF-8 equals `expected`, with zero allocations.
+pub fn bytes_eq_lossy(raw: [u8], expected: view str) -> bool {
+    let exp: [u8] = expected
+    let rn: u64 = raw.len()
+    let en: u64 = exp.len()
+    let ri: u64 = 0u64
+    let ei: u64 = 0u64
+    while ri < rn {
+        let .Some(step) = first_codepoint(raw[ri..rn]) else { break }
+        if step.valid {
+            if ei + step.len > en { return false }
+            if !bytes_eq(raw[ri..ri + step.len], exp[ei..ei + step.len]) { return false }
+            ei += step.len
+        } else {
+            if ei + 3u64 > en { return false }
+            if exp[ei] != 0xEFu8 || exp[ei + 1u64] != 0xBFu8 || exp[ei + 2u64] != 0xBDu8 {
+                return false
+            }
+            ei += 3u64
+        }
+        ri += step.len
+    }
+    ei == en
+}
+
+/// Appends a quoted Rust-style Debug representation of `bytes` into `out` (e.g. `"foo\xFF"`).
+/// Zero allocations when `out` has capacity.
+pub fn push_debug_bytes(mut out: std.bytes.Bytes, bytes: [u8]) {
+    out.push_byte('"')
+    let n: u64 = bytes.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let .Some(step) = first_codepoint(bytes[pos..n]) else { break }
+        if step.valid {
+            if step.len == 1u64 {
+                let b: u8 = bytes[pos]
+                if b == '\t' {
+                    out.push_str("\\t")
+                } else if b == '\r' {
+                    out.push_str("\\r")
+                } else if b == '\n' {
+                    out.push_str("\\n")
+                } else if b == '\\' {
+                    out.push_str("\\\\")
+                } else if b == '"' {
+                    out.push_str("\\\"")
+                } else if b == 0u8 {
+                    out.push_str("\\0")
+                } else if b < 0x20u8 || b == 0x7Fu8 {
+                    out.push_str("\\x")
+                    out.push_byte(HEX_LOWER[(b >> 4u8).to_u64()])
+                    out.push_byte(HEX_LOWER[(b & 0x0Fu8).to_u64()])
+                } else {
+                    out.push_byte(b)
+                }
+            } else {
+                out.push_bytes(bytes[pos..pos + step.len])
+            }
+            pos += step.len
+        } else {
+            for k in 0u64..step.len {
+                let bad: u8 = bytes[pos + k]
+                out.push_str("\\x")
+                out.push_byte(HEX_UPPER[(bad >> 4u8).to_u64()])
+                out.push_byte(HEX_UPPER[(bad & 0x0Fu8).to_u64()])
+            }
+            pos += step.len
+        }
+    }
+    out.push_byte('"')
+}
+
+/// Appends a quoted Rust-style Debug representation of valid UTF-8 `s` into `out`.
+/// Zero allocations when `out` has capacity.
+@inline
+pub fn push_debug_str(mut out: std.bytes.Bytes, s: view str) {
+    let b: [u8] = s
+    push_debug_bytes(mut out, b)
+}
+
+/// Formats `"-<ch>"` as an owned `str` (2..=5 bytes, always inline SSO, 0 heap allocs).
+@inline
+pub fn format_short_option(ch: u32) -> str {
+    let s: str = "-"
+    std.text.push_scalar(mut s, ch)
+    s
+}
+
+/// Formats `"--<name>"` as an owned `str` (inline SSO when `name.len() <= 21`).
+@inline
+pub fn format_long_option(name: view str) -> str {
+    let s: str = "--"
+    s.push(name)
+    s
+}

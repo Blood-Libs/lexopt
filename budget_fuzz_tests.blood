@@ -1,0 +1,410 @@
+/// `@budget(max_heap_allocs: 0)` zero-allocation proofs and `std.Tape` property/fuzz
+/// tests for `lexopt`.
+namespace lexopt
+
+// ---------------------------------------------------------------------------
+// 1. `@budget(max_heap_allocs: 0)` Zero-Allocation Proofs
+// ---------------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_str_parser_full_loop(args: [str]) -> u64 fails { Error } {
+    let p: Parser = Parser.from_iter(args)
+    let acc: u64 = 0u64
+    if p.bin_name() is .Some(bin) {
+        acc += bin.len()
+    }
+    while true {
+        let .Some(arg) = p.next()? else { break }
+        match arg {
+            Arg.Short('v') | Arg.Short('H') | Arg.Short('n') => {
+                acc += 1u64
+            }
+            Arg.Short('C') => {
+                let n: u64 = parse_u64(p.value()?)?
+                acc += n
+            }
+            Arg.Short('I') => {
+                let it: Values = p.values()?
+                while true {
+                    let .Some(v) = it.next(mut p) else { break }
+                    acc += v.len()
+                }
+            }
+            Arg.Long("color") => {
+                if p.optional_value() is .Some(mode) {
+                    acc += mode.len()
+                } else {
+                    acc += 4u64
+                }
+            }
+            Arg.Long("very-long-option-name-exceeding-twenty-three-bytes") => {
+                let v: view str = p.value()?
+                acc += v.len()
+            }
+            Arg.Long("timeout") => {
+                let t: f64 = parse_f64(p.value()?)?
+                if t > 0.0f64 { acc += 7u64 }
+            }
+            Arg.Long("strict") => {
+                if parse_bool(p.value()?)? { acc += 11u64 }
+            }
+            Arg.Value("exec") => {
+                if p.try_raw_args() is .Some(raw) {
+                    while true {
+                        let .Some(tok) = raw.next(mut p) else { break }
+                        acc += tok.len()
+                    }
+                }
+            }
+            Arg.Value(v) => {
+                acc += v.len()
+            }
+            _ => { acc += 1u64 }
+        }
+    }
+    acc
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_bytes_parser_flat(buf: [u8]) -> u64 fails { Error } {
+    let p: BytesParser = Parser.from_flat_argv(ArgvSlice.from_u16_prefixed(buf))
+    let acc: u64 = 0u64
+    if p.bin_name_bytes() is .Some(bin) {
+        acc += bin.len()
+    }
+    while true {
+        let .Some(arg) = p.next()? else { break }
+        match arg {
+            BytesArg.Short('v') | BytesArg.Short('H') | BytesArg.Short('n') => { acc += 1u64 }
+            BytesArg.Short('C') => { acc += parse_u64_bytes(p.value()?)? }
+            BytesArg.Short('I') => {
+                let it: BytesValues = p.values()?
+                while true {
+                    let .Some(v) = it.next(mut p) else { break }
+                    acc += v.len()
+                }
+            }
+            BytesArg.Long(name) => {
+                if bytes_eq(name, "color") {
+                    if p.optional_value() is .Some(m) { acc += m.len() } else { acc += 4u64 }
+                } else if bytes_eq(name, "very-long-option-name-exceeding-twenty-three-bytes") {
+                    acc += p.value()?.len()
+                } else if bytes_eq(name, "timeout") {
+                    let f: f64 = parse_f64_bytes(p.value()?)?
+                    if f > 0.0f64 { acc += 7u64 }
+                } else if bytes_eq(name, "strict") {
+                    if parse_bool_bytes(p.value()?)? { acc += 11u64 }
+                } else {
+                    acc += name.len()
+                }
+            }
+            BytesArg.Value(v) => {
+                if bytes_eq(v, "exec") {
+                    if p.try_raw_args() is .Some(raw) {
+                        while true {
+                            let .Some(tok) = raw.next(mut p) else { break }
+                            acc += tok.len()
+                        }
+                    }
+                } else {
+                    acc += v.len()
+                }
+            }
+            _ => { acc += 1u64 }
+        }
+    }
+    acc
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_error_format_into(mut out: std.bytes.Bytes) -> u64 {
+    let total: u64 = 0u64
+    let e1: Error = Error.MissingValue { option: .Some("-o") }
+    out.clear()
+    e1.format_into(mut out)
+    total += out.len()
+
+    let e2: Error = Error.MissingValue { option: .None }
+    out.clear()
+    e2.format_into(mut out)
+    total += out.len()
+
+    let e3: Error = Error.UnexpectedOption("--unknown")
+    out.clear()
+    e3.format_into(mut out)
+    total += out.len()
+
+    let e4: Error = Error.UnexpectedArgument("extra")
+    out.clear()
+    e4.format_into(mut out)
+    total += out.len()
+
+    let e5: Error = Error.UnexpectedValue { option: "--flag", value: "val" }
+    out.clear()
+    e5.format_into(mut out)
+    total += out.len()
+
+    let e6: Error = Error.ParsingFailed { value: "-10", reason: "invalid digit" }
+    out.clear()
+    e6.format_into(mut out)
+    total += out.len()
+
+    let e7: Error = Error.Custom("missing target")
+    out.clear()
+    e7.format_into(mut out)
+    total += out.len()
+
+    total
+}
+
+test "budget_zero_alloc_str_and_flat_parsers" {
+    let argv: [str; 15] = [
+        "rg-tool-binary-name-over-twenty-three-bytes",
+        "-nvHC3",
+        "-I", "alpha", "beta", "gamma",
+        "--color=always",
+        "--very-long-option-name-exceeding-twenty-three-bytes=a-super-long-attached-option-value-over-23-bytes",
+        "--timeout=2.5",
+        "--strict=true",
+        "--color",
+        "-",
+        "exec",
+        "--",
+        "--pass-through-flag-longer-than-23-bytes",
+    ]
+    let sum_str: u64 = proof_zero_alloc_str_parser_full_loop(argv)?
+
+    let packed: std.bytes.Bytes = std.bytes.Bytes.new()
+    ArgvSlice.pack_u16_into(argv, mut packed)
+    let sum_flat: u64 = proof_zero_alloc_bytes_parser_flat(packed.view_of())?
+    assert sum_str == sum_flat && sum_str > 0u64
+
+    let scratch: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    let fmt_len: u64 = proof_zero_alloc_error_format_into(mut scratch)
+    assert fmt_len > 100u64
+}
+
+// ---------------------------------------------------------------------------
+// 2. `std.Tape` Property & Fuzz Tests
+// ---------------------------------------------------------------------------
+
+priv const FUZZ_VOCAB: [str; 22] = [
+    "", "-", "--", "---", "a", "foo", "-a", "-ab", "-a=b", "-a=", "-=", "-=x",
+    "-a-b", "--a", "--a=b", "--a=", "--=", "--=3", "-µ", "--µ=é", "-💣x", "123",
+]
+
+test "prop_arbitrary_argv_terminates_and_matches_bytes_parser" (seed: u64, mut t: std.Tape) {
+    let count: u64 = t.pick(18u64)
+    let vec: Vec<str> = Vec.with_capacity<str>(count)
+    let packed: std.bytes.Bytes = std.bytes.Bytes.new()
+    let total_bytes: u64 = 0u64
+    for _ in 0u64..count {
+        let tok: str = FUZZ_VOCAB[t.pick(22u64)]
+        total_bytes += tok.len() + 1u64
+        ArgvSlice.push_u32_arg(mut packed, tok)
+        vec.push(move tok)
+    }
+    let short_eq: bool = t.pick(2u64) == 1u64
+    let p_str: Parser = Parser.from_args(vec.view_of())
+    let p_byt: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(packed.view_of()))
+    p_str.set_short_equals(short_eq)
+    p_byt.set_short_equals(short_eq)
+
+    let max_steps: u64 = total_bytes * 2u64 + 16u64
+    let steps: u64 = 0u64
+    while steps < max_steps {
+        steps += 1u64
+        // Invariant: has_pending() == try_raw_args().is_none() == optional_value().is_some()
+        let pend_s: bool = p_str.has_pending()
+        let pend_b: bool = p_byt.has_pending()
+        assert pend_s == pend_b
+        assert p_str.try_raw_args().is_none() == pend_s
+        assert p_byt.try_raw_args().is_none() == pend_b
+
+        let op: u64 = t.pick(6u64)
+        if op <= 2u64 {
+            let r_s: Result<Option<Arg>, Error> = try p_str.next()
+            let r_b: Result<Option<BytesArg>, Error> = try p_byt.next()
+            match (r_s, r_b) {
+                (.Ok(.None), .Ok(.None)) => break,
+                (.Ok(.Some(Arg.Short(c1))), .Ok(.Some(BytesArg.Short(c2)))) => { assert c1 == c2 }
+                (.Ok(.Some(Arg.Long(l1))), .Ok(.Some(BytesArg.Long(l2)))) => { assert bytes_eq(l2, l1) }
+                (.Ok(.Some(Arg.Value(v1))), .Ok(.Some(BytesArg.Value(v2)))) => { assert bytes_eq(v2, v1) }
+                (.Err(e1), .Err(e2)) => { assert e1.format() == e2.format() }
+                _ => assert false,
+            }
+        } else if op == 3u64 {
+            let r_s: Result<view str, Error> = try p_str.value()
+            let r_b: Result<[u8], Error> = try p_byt.value()
+            match (r_s, r_b) {
+                (.Ok(v1), .Ok(v2)) => { assert bytes_eq(v2, v1) }
+                (.Err(e1), .Err(e2)) => { assert e1.format() == e2.format() }
+                _ => assert false,
+            }
+        } else if op == 4u64 {
+            let o_s: Option<view str> = p_str.optional_value()
+            let o_b: Option<[u8]> = p_byt.optional_value()
+            assert o_s.is_some() == pend_s
+            match (o_s, o_b) {
+                (.None, .None) => (),
+                (.Some(v1), .Some(v2)) => { assert bytes_eq(v2, v1) }
+                _ => assert false,
+            }
+        } else {
+            let r_s: Result<Values, Error> = try p_str.values()
+            let r_b: Result<BytesValues, Error> = try p_byt.values()
+            match (r_s, r_b) {
+                (.Ok(vs_v), .Ok(vb_v)) => {
+                    let vs: Values = vs_v
+                    let vb: BytesValues = vb_v
+                    let yielded: u64 = 0u64
+                    while true {
+                        let a: Option<view str> = vs.next(mut p_str)
+                        let b: Option<[u8]> = vb.next(mut p_byt)
+                        match (a, b) {
+                            (.None, .None) => break,
+                            (.Some(x), .Some(y)) => {
+                                assert bytes_eq(y, x)
+                                yielded += 1u64
+                            }
+                            _ => assert false,
+                        }
+                    }
+                    assert yielded >= 1u64
+                }
+                (.Err(e1), .Err(e2)) => { assert e1.format() == e2.format() }
+                _ => assert false,
+            }
+        }
+    }
+    assert steps < max_steps
+}
+
+test "prop_double_dash_makes_all_subsequent_tokens_values" (seed: u64, mut t: std.Tape) {
+    let prefix_n: u64 = t.pick(5u64)
+    let suffix_n: u64 = t.pick(12u64)
+    let vec: Vec<str> = Vec.with_capacity<str>(prefix_n + 1u64 + suffix_n)
+    for _ in 0u64..prefix_n {
+        // Choose clean flags/positionals that don't include "--" or "="
+        let k: u64 = t.pick(4u64)
+        let tok: str = if k == 0u64 { "-a" } else if k == 1u64 { "--flag" } else if k == 2u64 { "pos" } else { "-" }
+        vec.push(tok)
+    }
+    vec.push("--")
+    for _ in 0u64..suffix_n {
+        let tok: str = FUZZ_VOCAB[t.pick(22u64)]
+        vec.push(move tok)
+    }
+    let p: Parser = Parser.from_args(vec.view_of())
+    let seen_after: Vec<str> = []
+    while true {
+        let .Some(arg) = p.next()? else { break }
+        if p.state() == ParserState.FinishedOpts {
+            match arg {
+                Arg.Value(v) => seen_after.push(v.to_owned()),
+                _ => assert false,
+            }
+        }
+    }
+    assert seen_after.len() == suffix_n
+    for i in 0u64..suffix_n {
+        assert seen_after[i] == vec[prefix_n + 1u64 + i]
+    }
+}
+
+test "prop_raw_invalid_bytes_never_trap_and_terminate" (seed: u64, mut t: std.Tape) {
+    let argc: u64 = t.pick(12u64)
+    let packed: std.bytes.Bytes = std.bytes.Bytes.new()
+    let total_bytes: u64 = 0u64
+    for _ in 0u64..argc {
+        let len: u64 = t.pick(10u64)
+        let tok: Vec<u8> = Vec.with_capacity<u8>(len)
+        for j in 0u64..len {
+            let mode: u64 = t.pick(8u64)
+            let byte: u8 = if mode == 0u64 { '-' }
+                else if mode == 1u64 { '=' }
+                else if mode == 2u64 { 0xFFu8 }
+                else if mode == 3u64 { 0xC2u8 }
+                else if mode == 4u64 { 0xF0u8 }
+                else if mode == 5u64 { 0x9Du8 }
+                else { ('a' + t.pick(4u64).to_u8()) }
+            tok.push(byte)
+        }
+        total_bytes += len + 1u64
+        ArgvSlice.push_u32_arg(mut packed, tok.view_of())
+    }
+    let p: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(packed.view_of()))
+    let steps: u64 = 0u64
+    let limit: u64 = total_bytes * 2u64 + 16u64
+    while steps < limit {
+        steps += 1u64
+        let res: Result<Option<BytesArg>, Error> = try p.next()
+        match res {
+            .Ok(.None) => break,
+            .Ok(.Some(_)) => (),
+            .Err(_) => (),
+        }
+    }
+    assert steps < limit
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_byte_slices_parser(args: [[u8]]) -> u64 fails { Error } {
+    let p: BytesSliceParser = Parser.from_byte_slices(args)
+    let acc: u64 = 0u64
+    if p.bin_name_bytes() is .Some(b) { acc += b.len() }
+    while true {
+        let .Some(arg) = p.next()? else { break }
+        match arg {
+            BytesArg.Short('n') => { acc += parse_u64_bytes(p.value()?)? }
+            BytesArg.Short(_) => { acc += 1u64 }
+            BytesArg.Long(name) => {
+                if bytes_eq(name, "output-file-path-over-twenty-three-bytes") {
+                    acc += p.value()?.len()
+                } else {
+                    acc += name.len()
+                }
+            }
+            BytesArg.Value(v) => { acc += v.len() }
+        }
+    }
+    acc
+}
+
+test "budget_zero_alloc_byte_slices_and_exhaustive_recovery" {
+    let bs: [[u8]; 5] = [
+        "tool-name-longer-than-twenty-three-bytes",
+        "-vn42",
+        "--output-file-path-over-twenty-three-bytes=/tmp/very/long/output/path/exceeding/23/bytes.txt",
+        "--",
+        "-not-an-option-longer-than-23-bytes",
+    ]
+    let total: u64 = proof_zero_alloc_byte_slices_parser(bs)?
+    assert total > 100u64
+
+    // Exhaustive pending/recovery invariant check (ported from lexopt exhaust())
+    let cases: [[str; 3]; 4] = [
+        ["-ab", "c", "d"],
+        ["--foo=bar", "baz", "qux"],
+        ["-a=b", "c", "d"],
+        ["--foo=", "c", "d"],
+    ]
+    for k in 0u64..4u64 {
+        let p: Parser = Parser.from_args(cases[k])
+        let _ = p.next()?
+        assert p.has_pending()
+        assert p.try_raw_args().is_none()
+        assert p.try_raw_args().is_none()
+        let first_err: bool = match try p.raw_args() {
+            .Err(Error.UnexpectedValue { .. }) => true,
+            _ => false,
+        }
+        assert first_err
+        // Recovery guaranteed after raw_args() error
+        assert !p.has_pending()
+        assert p.try_raw_args().is_some()
+        let raw: RawArgs = p.raw_args()?
+        assert raw.as_slice(p).len() == 2u64
+    }
+}
+

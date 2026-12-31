@@ -1,0 +1,303 @@
+/// Core types for `lexopt`: `Arg`, `BytesArg`, `Error`, `ParserState`, `ArgvSlice`,
+/// and cursor handles (`Values`, `RawArgs`, `BytesValues`, `BytesRawArgs`).
+namespace lexopt
+
+/// Observable state of a `Parser` or `BytesParser`.
+@derive(Copy, std.Eq, std.Show)
+pub enum ParserState {
+    /// Ready to inspect the next argv element.
+    Ready,
+    /// Holding an unconsumed value attached to a long option (`--opt=value`).
+    PendingValue,
+    /// Positioned inside a short-option cluster (`-abc` or `-ovalue`).
+    InShorts,
+    /// Saw `--`; all remaining arguments are positional values.
+    FinishedOpts,
+}
+
+/// A command-line argument yielded by `Parser.next()` over valid UTF-8 slices.
+///
+/// Zero heap allocations: `Long` and `Value` borrow directly from the backing argv slice.
+@derive(Copy, std.Eq)
+pub enum Arg {
+    /// A short option scalar, e.g. `Arg.Short('q')` for `-q` or `Arg.Short('µ')` for `-µ`.
+    Short(u32),
+    /// A long option name without leading `--`, e.g. `Arg.Long("verbose")`.
+    Long(view str),
+    /// A positional argument value, e.g. `Arg.Value("/dev/null")`.
+    Value(view str),
+}
+
+/// A command-line argument yielded by `BytesParser.next()` over raw byte argv buffers.
+///
+/// Matches Unix `OsString` semantics cleanly in `caps: []` Blood: non-UTF-8 short flags
+/// decode to `U+FFFD` (`REPLACEMENT_CHAR`), while `Long` and `Value` borrow exact `[u8]`
+/// slices directly from the backing buffer with zero heap allocations.
+@derive(Copy)
+pub enum BytesArg {
+    /// A short option scalar (`U+FFFD` for ill-formed UTF-8 bytes).
+    Short(u32),
+    /// Raw bytes of a long option name without leading `--`.
+    Long([u8]),
+    /// Raw unmodified bytes of a positional argument.
+    Value([u8]),
+}
+
+/// An error during command-line argument parsing or value conversion.
+@derive(std.Eq, std.Show)
+pub enum Error {
+    /// An option argument was expected but not found.
+    MissingValue { option: Option<str> },
+    /// An unexpected option (`-x` or `--opt`) was encountered.
+    UnexpectedOption(str),
+    /// A positional argument was encountered when none was expected.
+    UnexpectedArgument(str),
+    /// An option had an attached value (`--opt=val` or `-o=val`) when none was expected.
+    UnexpectedValue { option: str, value: str },
+    /// Typed value parsing failed (`ValueExt`).
+    ParsingFailed { value: str, reason: str },
+    /// A raw byte value was not valid UTF-8.
+    NonUnicodeValue(Vec<u8>),
+    /// Application-defined custom error message.
+    Custom(str),
+}
+
+/// Constructs a `Custom` error from a string message.
+@inline
+pub fn Error.from_str(msg: str) -> Error {
+    Error.Custom(msg.clone())
+}
+
+/// Converts an unexpected `Arg` into an `Error` matching `lexopt 0.3.2` (`Arg::unexpected`).
+pub fn Arg.unexpected(a: Arg) -> Error {
+    match a {
+        Arg.Short(ch) => Error.UnexpectedOption(format_short_option(ch)),
+        Arg.Long(name) => Error.UnexpectedOption(format_long_option(name)),
+        Arg.Value(val) => Error.UnexpectedArgument(val.to_owned()),
+    }
+}
+
+/// Converts an unexpected `BytesArg` into an `Error` matching `lexopt 0.3.2`.
+pub fn BytesArg.unexpected(a: BytesArg) -> Error {
+    match a {
+        BytesArg.Short(ch) => Error.UnexpectedOption(format_short_option(ch)),
+        BytesArg.Long(raw) => {
+            let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len() + 4u64)
+            out.push_str("--")
+            push_utf8_lossy(mut out, raw)
+            Error.UnexpectedOption(out.to_str() ?? "--")
+        }
+        BytesArg.Value(raw) => Error.UnexpectedArgument(bytes_to_str_lossy(raw)),
+    }
+}
+
+/// Checks whether two `BytesArg` values are byte-for-byte equal.
+pub fn BytesArg.eq(a: BytesArg, b: BytesArg) -> bool {
+    match (a, b) {
+        (BytesArg.Short(x), BytesArg.Short(y)) => x == y,
+        (BytesArg.Long(x), BytesArg.Long(y)) => bytes_eq(x, y),
+        (BytesArg.Value(x), BytesArg.Value(y)) => bytes_eq(x, y),
+        _ => false,
+    }
+}
+
+/// Returns `true` iff `a` is `BytesArg.Long(raw)` matching `name` (under lossy UTF-8 decoding).
+@inline
+pub fn BytesArg.is_long(a: BytesArg, name: view str) -> bool {
+    match a {
+        BytesArg.Long(raw) => bytes_eq_lossy(raw, name),
+        _ => false,
+    }
+}
+
+/// Returns `true` iff `a` is `BytesArg.Value(raw)` equal to `expected`.
+@inline
+pub fn BytesArg.is_value(a: BytesArg, expected: [u8]) -> bool {
+    match a {
+        BytesArg.Value(raw) => bytes_eq(raw, expected),
+        _ => false,
+    }
+}
+
+/// Appends the exact `lexopt 0.3.2` human-readable diagnostic for `err` into `out`.
+///
+/// Zero heap allocations when `out` has sufficient pre-reserved capacity.
+pub fn Error.format_into(err: Error, mut out: std.bytes.Bytes) {
+    match err {
+        Error.MissingValue { option } => {
+            match option {
+                .None => out.push_str("missing argument"),
+                .Some(opt) => {
+                    out.push_str("missing argument for option '")
+                    out.push_str(opt)
+                    out.push_byte('\'')
+                }
+            }
+        }
+        Error.UnexpectedOption(opt) => {
+            out.push_str("invalid option '")
+            out.push_str(opt)
+            out.push_byte('\'')
+        }
+        Error.UnexpectedArgument(val) => {
+            out.push_str("unexpected argument ")
+            push_debug_str(mut out, val)
+        }
+        Error.UnexpectedValue { option, value } => {
+            out.push_str("unexpected argument for option '")
+            out.push_str(option)
+            out.push_str("': ")
+            push_debug_str(mut out, value)
+        }
+        Error.ParsingFailed { value, reason } => {
+            out.push_str("cannot parse argument ")
+            push_debug_str(mut out, value)
+            out.push_str(": ")
+            out.push_str(reason)
+        }
+        Error.NonUnicodeValue(raw) => {
+            out.push_str("argument is invalid unicode: ")
+            push_debug_bytes(mut out, raw.view_of())
+        }
+        Error.Custom(msg) => {
+            out.push_str(msg)
+        }
+    }
+}
+
+/// Formats `err` into an owned `str` matching `lexopt 0.3.2`'s `Display` output.
+pub fn Error.format(err: Error) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64u64)
+    err.format_into(mut out)
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// Flat Packed Argv Buffer (`ArgvSlice`) — Zero-Alloc Binary Argv Views
+// ---------------------------------------------------------------------------
+
+/// Byte span `[off .. off + len)` inside a flat packed argv buffer.
+@derive(Copy, std.Eq, std.Show)
+pub struct ArgSpan {
+    pub off: u32,
+    pub len: u32,
+}
+
+/// Wire layout of a flat packed argv buffer (`ArgvSlice`).
+@derive(Copy, std.Eq, std.Show)
+pub enum ArgvEncoding {
+    /// Repeated `[len: u32 LE][bytes...]` records.
+    LengthPrefixedU32,
+    /// Repeated `[len: u16 LE][bytes...]` records.
+    LengthPrefixedU16,
+    /// NUL-delimited (`arg0\0arg1\0...`, Linux `/proc/self/cmdline` format).
+    NulDelimited,
+    /// Explicit `[ArgSpan]` index slice over a contiguous `[u8]` data buffer.
+    Spans,
+}
+
+/// Zero-allocation borrowed view of a flat packed argv buffer.
+@derive(Copy)
+pub struct ArgvSlice {
+    priv buf: [u8],
+    priv spans: Option<[ArgSpan]>,
+    priv enc: ArgvEncoding,
+}
+
+/// Creates an `ArgvSlice` over `[len: u32 LE][bytes...]` records. Zero heap allocations.
+@inline
+pub fn ArgvSlice.from_u32_prefixed(buf: [u8]) -> ArgvSlice {
+    ArgvSlice { buf, spans: .None, enc: ArgvEncoding.LengthPrefixedU32 }
+}
+
+/// Creates an `ArgvSlice` over `[len: u16 LE][bytes...]` records. Zero heap allocations.
+@inline
+pub fn ArgvSlice.from_u16_prefixed(buf: [u8]) -> ArgvSlice {
+    ArgvSlice { buf, spans: .None, enc: ArgvEncoding.LengthPrefixedU16 }
+}
+
+/// Creates an `ArgvSlice` over NUL-delimited bytes (`arg0\0arg1\0...`). Zero heap allocations.
+@inline
+pub fn ArgvSlice.from_nul_delimited(buf: [u8]) -> ArgvSlice {
+    ArgvSlice { buf, spans: .None, enc: ArgvEncoding.NulDelimited }
+}
+
+/// Creates an `ArgvSlice` over a contiguous buffer plus an explicit `[ArgSpan]` table.
+@inline
+pub fn ArgvSlice.from_spans(buf: [u8], spans: [ArgSpan]) -> ArgvSlice {
+    ArgvSlice { buf, spans: .Some(spans), enc: ArgvEncoding.Spans }
+}
+
+/// Packs a slice of `str` arguments into `out` using `[len: u32 LE][bytes...]` framing.
+pub fn ArgvSlice.pack_u32_into(args: [str], mut out: std.bytes.Bytes) {
+    for i in 0u64..args.len() {
+        let b: [u8] = args[i]
+        out.push_u32_le(b.len().to_u32())
+        out.push_bytes(b)
+    }
+}
+
+/// Packs a slice of `str` arguments into `out` using `[len: u16 LE][bytes...]` framing.
+pub fn ArgvSlice.pack_u16_into(args: [str], mut out: std.bytes.Bytes) {
+    for i in 0u64..args.len() {
+        let b: [u8] = args[i]
+        out.push_u16_le(b.len().to_u16())
+        out.push_bytes(b)
+    }
+}
+
+/// Packs a slice of `str` arguments into `out` as NUL-delimited records (`arg\0`).
+pub fn ArgvSlice.pack_nul_into(args: [str], mut out: std.bytes.Bytes) {
+    for i in 0u64..args.len() {
+        let b: [u8] = args[i]
+        out.push_bytes(b)
+        out.push_byte(0u8)
+    }
+}
+
+/// Appends one raw byte slice argument to a `[len: u32 LE][bytes...]` buffer.
+@inline
+pub fn ArgvSlice.push_u32_arg(mut out: std.bytes.Bytes, arg: [u8]) {
+    out.push_u32_le(arg.len().to_u32())
+    out.push_bytes(arg)
+}
+
+/// Appends one raw byte slice argument to a `[len: u16 LE][bytes...]` buffer.
+@inline
+pub fn ArgvSlice.push_u16_arg(mut out: std.bytes.Bytes, arg: [u8]) {
+    out.push_u16_le(arg.len().to_u16())
+    out.push_bytes(arg)
+}
+
+// ---------------------------------------------------------------------------
+// Cursor Handles for `values()` and `raw_args()` (Zero-Alloc, `Copy`)
+// ---------------------------------------------------------------------------
+
+/// Multi-value iterator handle returned by `Parser.values()`.
+///
+/// Guaranteed to yield at least one value on the first `next(mut p)` call unless
+/// the caller manually consumed arguments from `p` in between.
+@derive(Copy, std.Eq)
+pub struct Values {
+    priv took_first: bool,
+    priv finished: bool,
+}
+
+/// Remaining raw arguments cursor returned by `Parser.raw_args()` / `Parser.try_raw_args()`.
+@derive(Copy, std.Eq)
+pub struct RawArgs {
+    priv active: bool,
+}
+
+/// Multi-value iterator handle returned by `BytesParser.values()`.
+@derive(Copy, std.Eq)
+pub struct BytesValues {
+    priv took_first: bool,
+    priv finished: bool,
+}
+
+/// Remaining raw byte arguments cursor returned by `BytesParser.raw_args()` / `try_raw_args()`.
+@derive(Copy, std.Eq)
+pub struct BytesRawArgs {
+    priv active: bool,
+}

@@ -1,0 +1,269 @@
+/// Raw-byte, non-UTF-8 (`OsString`-equivalent), `ArgvSlice`, `BytesParser`,
+/// `BytesSliceParser`, and RFC 3629 `first_codepoint` tests ported from `lexopt 0.3.2`.
+namespace lexopt
+
+/// Helper replacing `'@'` with invalid UTF-8 byte `0xFF`, matching upstream `bad_string`.
+priv fn make_bad_bytes(s: str) -> Vec<u8> {
+    let b: [u8] = s
+    let out: Vec<u8> = Vec.with_capacity<u8>(b.len())
+    for i in 0u64..b.len() {
+        let ch: u8 = b[i]
+        out.push(if ch == '@' { 0xFFu8 } else { ch })
+    }
+    out
+}
+
+/// Packs space-separated tokens (with `'@'` -> `0xFF`) into a u32-prefixed `Bytes` buffer.
+priv fn pack_bad_words(spec: str) -> std.bytes.Bytes {
+    let b: [u8] = spec
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    let n: u64 = b.len()
+    while i < n {
+        while i < n && b[i] == ' ' { i += 1u64 }
+        if i >= n { break }
+        let start: u64 = i
+        while i < n && b[i] != ' ' { i += 1u64 }
+        let tok: Vec<u8> = Vec.with_capacity<u8>(i - start)
+        for j in start..i {
+            let c: u8 = b[j]
+            tok.push(if c == '@' { 0xFFu8 } else { c })
+        }
+        ArgvSlice.push_u32_arg(mut out, tok.view_of())
+    }
+    out
+}
+
+test "first_codepoint_rfc3629_maximal_subparts" {
+    let s1 = first_codepoint("foo")
+    assert s1 == .Some(CodepointStep { ch: 'f', len: 1u64, valid: true, truncated: false })
+    assert first_codepoint("") == .None
+
+    let b3: [u8; 3] = ['f', 0xFFu8, 0xFFu8]
+    assert first_codepoint(b3) == .Some(CodepointStep { ch: 'f', len: 1u64, valid: true, truncated: false })
+
+    let b_mu: [u8; 5] = [0xC2u8, 0xB5u8, 'b', 'a', 'r']
+    assert first_codepoint(b_mu) == .Some(CodepointStep { ch: 'µ', len: 2u64, valid: true, truncated: false })
+
+    let b_ff: [u8; 2] = [0xFFu8, 0xFFu8]
+    assert first_codepoint(b_ff) == .Some(CodepointStep { ch: REPLACEMENT_CHAR, len: 1u64, valid: false, truncated: false })
+
+    let b_c2: [u8; 1] = [0xC2u8]
+    assert first_codepoint(b_c2) == .Some(CodepointStep { ch: REPLACEMENT_CHAR, len: 1u64, valid: false, truncated: true })
+
+    let b_c2a: [u8; 2] = [0xC2u8, 'a']
+    assert first_codepoint(b_c2a) == .Some(CodepointStep { ch: REPLACEMENT_CHAR, len: 1u64, valid: false, truncated: false })
+
+    let b_f0: [u8; 1] = [0xF0u8]
+    assert first_codepoint(b_f0) == .Some(CodepointStep { ch: REPLACEMENT_CHAR, len: 1u64, valid: false, truncated: true })
+
+    let b_f0_3: [u8; 3] = [0xF0u8, 0x9Du8, 0x84u8]
+    assert first_codepoint(b_f0_3) == .Some(CodepointStep { ch: REPLACEMENT_CHAR, len: 3u64, valid: false, truncated: true })
+
+    let b_f0_2a: [u8; 3] = [0xF0u8, 0x9Du8, 'a']
+    assert first_codepoint(b_f0_2a) == .Some(CodepointStep { ch: REPLACEMENT_CHAR, len: 2u64, valid: false, truncated: false })
+
+    let b_f0_3a: [u8; 4] = [0xF0u8, 0x9Du8, 0x84u8, 'a']
+    assert first_codepoint(b_f0_3a) == .Some(CodepointStep { ch: REPLACEMENT_CHAR, len: 3u64, valid: false, truncated: false })
+
+    let b_clef: [u8; 4] = [0xF0u8, 0x9Du8, 0x84u8, 0x9Eu8]
+    assert first_codepoint(b_clef) == .Some(CodepointStep { ch: 0x1D11Eu32, len: 4u64, valid: true, truncated: false })
+}
+
+test "lossy_short_decode_and_raw_value_preservation" {
+    let buf1: std.bytes.Bytes = std.bytes.Bytes.new()
+    let t1: [u8; 4] = ['-', 'a', 0xFFu8, 'c']
+    ArgvSlice.push_u32_arg(mut buf1, t1)
+    let p1: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(buf1.view_of()))
+    assert BytesArg.eq(p1.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert BytesArg.eq(p1.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+    assert BytesArg.eq(p1.next()? ?? BytesArg.Short(0u32), BytesArg.Short('c'))
+    assert p1.next()?.is_none()
+
+    let buf2: std.bytes.Bytes = std.bytes.Bytes.new()
+    let t2: [u8; 6] = ['-', 'a', 0xFFu8, 'c', 0xFFu8, 0xFFu8]
+    ArgvSlice.push_u32_arg(mut buf2, t2)
+    let p2: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(buf2.view_of()))
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+    let expect2: [u8; 3] = ['c', 0xFFu8, 0xFFu8]
+    assert bytes_eq(p2.value()?, expect2)
+    assert p2.next()?.is_none()
+
+    let buf3: std.bytes.Bytes = std.bytes.Bytes.new()
+    let t3: [u8; 4] = ['-', 0xF0u8, 0x9Du8, 'a']
+    ArgvSlice.push_u32_arg(mut buf3, t3)
+    let p3: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(buf3.view_of()))
+    assert BytesArg.eq(p3.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+    assert BytesArg.eq(p3.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert p3.next()?.is_none()
+
+    let buf4: std.bytes.Bytes = std.bytes.Bytes.new()
+    let t4: [u8; 3] = ['-', 0xF0u8, 0x9Du8]
+    ArgvSlice.push_u32_arg(mut buf4, t4)
+    let p4: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(buf4.view_of()))
+    assert BytesArg.eq(p4.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+    assert p4.next()?.is_none()
+}
+
+test "mixed_and_separate_invalid_utf8_options" {
+    let b1: std.bytes.Bytes = pack_bad_words("--foo=@@@")
+    let p1: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(b1.view_of()))
+    let a1: BytesArg = p1.next()? ?? BytesArg.Short(0u32)
+    assert a1.is_long("foo")
+    assert bytes_eq(p1.value()?, make_bad_bytes("@@@").view_of())
+
+    let b2: std.bytes.Bytes = pack_bad_words("-💣@@@")
+    let p2: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(b2.view_of()))
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short('💣'))
+    assert bytes_eq(p2.value()?, make_bad_bytes("@@@").view_of())
+
+    let b3: std.bytes.Bytes = pack_bad_words("-f@@@")
+    let p3: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(b3.view_of()))
+    assert BytesArg.eq(p3.next()? ?? BytesArg.Short(0u32), BytesArg.Short('f'))
+    assert BytesArg.eq(p3.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+    assert BytesArg.eq(p3.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+    assert BytesArg.eq(p3.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+    assert p3.next()?.is_none()
+
+    let b4: std.bytes.Bytes = pack_bad_words("--foo=bar=@@@")
+    let p4: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(b4.view_of()))
+    assert (p4.next()? ?? BytesArg.Short(0u32)).is_long("foo")
+    assert bytes_eq(p4.value()?, make_bad_bytes("bar=@@@").view_of())
+
+    let b5: std.bytes.Bytes = pack_bad_words("--foo @@@")
+    let p5: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(b5.view_of()))
+    assert (p5.next()? ?? BytesArg.Short(0u32)).is_long("foo")
+    assert bytes_eq(p5.value()?, make_bad_bytes("@@@").view_of())
+
+    // Invalid UTF-8 long option name lossily matches U+FFFD
+    let b6: std.bytes.Bytes = pack_bad_words("--@=10 --@ --=@")
+    let p6: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(b6.view_of()))
+    assert (p6.next()? ?? BytesArg.Short(0u32)).is_long("\u{FFFD}")
+    assert bytes_eq(p6.value()?, "10")
+    assert (p6.next()? ?? BytesArg.Short(0u32)).is_long("\u{FFFD}")
+    assert (p6.next()? ?? BytesArg.Short(0u32)).is_long("")
+    assert bytes_eq(p6.value()?, make_bad_bytes("@").view_of())
+    assert p6.next()?.is_none()
+}
+
+test "short_equals_and_disabled_with_invalid_utf8" {
+    let b1: std.bytes.Bytes = pack_bad_words("-a=@ -=@")
+    let p1: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(b1.view_of()))
+    assert BytesArg.eq(p1.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert bytes_eq(p1.value()?, make_bad_bytes("@").view_of())
+    assert BytesArg.eq(p1.next()? ?? BytesArg.Short(0u32), BytesArg.Short('='))
+    assert bytes_eq(p1.value()?, make_bad_bytes("@").view_of())
+    assert p1.next()?.is_none()
+
+    let b2: std.bytes.Bytes = pack_bad_words("-d=@ -d=@ -d=@ -d=@ @ -@")
+    let p2: BytesParser = BytesParser.from_flat_args(ArgvSlice.from_u32_prefixed(b2.view_of()))
+    p2.set_short_equals(false)
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short('d'))
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short('='))
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short('d'))
+    assert bytes_eq(p2.value()?, make_bad_bytes("=@").view_of())
+
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short('d'))
+    let .Some(ov) = p2.optional_value() else { assert false; return }
+    assert bytes_eq(ov, make_bad_bytes("=@").view_of())
+
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short('d'))
+    let it: BytesValues = p2.values()?
+    let .Some(v1) = it.next(mut p2) else { assert false; return }
+    let .Some(v2) = it.next(mut p2) else { assert false; return }
+    assert bytes_eq(v1, make_bad_bytes("=@").view_of())
+    assert bytes_eq(v2, make_bad_bytes("@").view_of())
+    assert it.next(mut p2).is_none()
+
+    assert BytesArg.eq(p2.next()? ?? BytesArg.Short(0u32), BytesArg.Short(REPLACEMENT_CHAR))
+    assert p2.next()?.is_none()
+}
+
+test "value_ext_invalid_unicode_and_bin_name" {
+    let raw: Vec<u8> = make_bad_bytes("foo@")
+    let want: str = "argument is invalid unicode: \"foo\\xFF\""
+    let e1: str = try { let _ = parse_i32_bytes(raw.view_of())?; "" } catch { e => e.format() }
+    let e2: str = try { let _ = parse_u64_bytes(raw.view_of())?; "" } catch { e => e.format() }
+    let e3: str = try { let _ = parse_f64_bytes(raw.view_of())?; "" } catch { e => e.format() }
+    let e4: str = try { let _ = parse_bool_bytes(raw.view_of())?; "" } catch { e => e.format() }
+    let e5: str = try { let _ = parse_string_bytes(raw.view_of())?; "" } catch { e => e.format() }
+    assert e1 == want && e2 == want && e3 == want && e4 == want && e5 == want
+
+    let b: std.bytes.Bytes = pack_bad_words("foo@bar -x")
+    let p: BytesParser = BytesParser.from_flat_argv(ArgvSlice.from_u32_prefixed(b.view_of()))
+    assert p.bin_name() == .Some("foo\u{FFFD}bar")
+    assert BytesArg.eq(p.next()? ?? BytesArg.Short(0u32), BytesArg.Short('x'))
+    assert p.next()?.is_none()
+}
+
+test "argv_slice_all_four_encodings_and_byte_slices_parser" {
+    let args: [str; 5] = ["myapp", "-ab", "--out=file.txt", "--", "-lit"]
+
+    // 1. u32-prefixed
+    let b32: std.bytes.Bytes = std.bytes.Bytes.new()
+    ArgvSlice.pack_u32_into(args, mut b32)
+    let p32: BytesParser = Parser.from_flat_argv(ArgvSlice.from_u32_prefixed(b32.view_of()))
+    assert p32.bin_name() == .Some("myapp")
+    assert BytesArg.eq(p32.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert BytesArg.eq(p32.next()? ?? BytesArg.Short(0u32), BytesArg.Short('b'))
+    assert (p32.next()? ?? BytesArg.Short(0u32)).is_long("out")
+    assert bytes_eq(p32.value()?, "file.txt")
+    assert (p32.next()? ?? BytesArg.Short(0u32)).is_value("-lit")
+    assert p32.next()?.is_none()
+
+    // 2. u16-prefixed
+    let b16: std.bytes.Bytes = std.bytes.Bytes.new()
+    ArgvSlice.pack_u16_into(args, mut b16)
+    let p16: BytesParser = Parser.from_flat_argv(ArgvSlice.from_u16_prefixed(b16.view_of()))
+    assert p16.bin_name() == .Some("myapp")
+    assert BytesArg.eq(p16.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert BytesArg.eq(p16.next()? ?? BytesArg.Short(0u32), BytesArg.Short('b'))
+    assert (p16.next()? ?? BytesArg.Short(0u32)).is_long("out")
+    assert bytes_eq(p16.value()?, "file.txt")
+    assert (p16.next()? ?? BytesArg.Short(0u32)).is_value("-lit")
+    assert p16.next()?.is_none()
+
+    // 3. NUL-delimited (/proc/self/cmdline)
+    let bnul: std.bytes.Bytes = std.bytes.Bytes.new()
+    ArgvSlice.pack_nul_into(args, mut bnul)
+    let pnul: BytesParser = Parser.from_flat_argv(ArgvSlice.from_nul_delimited(bnul.view_of()))
+    assert pnul.bin_name() == .Some("myapp")
+    assert BytesArg.eq(pnul.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert BytesArg.eq(pnul.next()? ?? BytesArg.Short(0u32), BytesArg.Short('b'))
+    assert (pnul.next()? ?? BytesArg.Short(0u32)).is_long("out")
+    assert bytes_eq(pnul.value()?, "file.txt")
+    assert (pnul.next()? ?? BytesArg.Short(0u32)).is_value("-lit")
+    assert pnul.next()?.is_none()
+
+    // 4. Explicit ArgSpan table
+    let flat: [u8] = "myapp-ab--out=file.txt---lit"
+    let spans: [ArgSpan; 5] = [
+        ArgSpan { off: 0u32, len: 5u32 },
+        ArgSpan { off: 5u32, len: 3u32 },
+        ArgSpan { off: 8u32, len: 14u32 },
+        ArgSpan { off: 22u32, len: 2u32 },
+        ArgSpan { off: 24u32, len: 4u32 },
+    ]
+    let psp: BytesParser = Parser.from_flat_argv(ArgvSlice.from_spans(flat, spans))
+    assert psp.bin_name() == .Some("myapp")
+    assert BytesArg.eq(psp.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert BytesArg.eq(psp.next()? ?? BytesArg.Short(0u32), BytesArg.Short('b'))
+    assert (psp.next()? ?? BytesArg.Short(0u32)).is_long("out")
+    assert bytes_eq(psp.value()?, "file.txt")
+    assert (psp.next()? ?? BytesArg.Short(0u32)).is_value("-lit")
+    assert psp.next()?.is_none()
+
+    // 5. Borrowed [[u8]] via BytesSliceParser
+    let bslices: [[u8]; 5] = ["myapp", "-ab", "--out=file.txt", "--", "-lit"]
+    let pbs: BytesSliceParser = Parser.from_byte_slices(bslices)
+    assert pbs.bin_name() == .Some("myapp")
+    assert BytesArg.eq(pbs.next()? ?? BytesArg.Short(0u32), BytesArg.Short('a'))
+    assert BytesArg.eq(pbs.next()? ?? BytesArg.Short(0u32), BytesArg.Short('b'))
+    assert (pbs.next()? ?? BytesArg.Short(0u32)).is_long("out")
+    assert bytes_eq(pbs.value()?, "file.txt")
+    assert (pbs.next()? ?? BytesArg.Short(0u32)).is_value("-lit")
+    assert pbs.next()?.is_none()
+}

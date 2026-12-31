@@ -1,0 +1,11 @@
+/// Pure Blood port of `lexopt 0.3.2` — minimalist pedantic POSIX/GNU command-line
+/// argument parser with 100% zero-allocation borrowed-slice and flat-argv parsing.
+///
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies,
+/// freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "lexopt"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

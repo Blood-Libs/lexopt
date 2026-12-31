@@ -1,0 +1,282 @@
+/// Typed value parsers (`ValueExt`) matching `lexopt 0.3.2` semantics.
+///
+/// Provides both zero-allocation `view str` parsers and raw `[u8]` parsers that validate
+/// UTF-8 (raising `Error.NonUnicodeValue`) before converting to `i64`, `i32`, `u64`, `u32`,
+/// `u16`, `f64`, `bool`, owned `str`, or custom user decoders via `parse_with`.
+namespace lexopt
+
+/// Namespace companion matching `lexopt::ValueExt`.
+@derive(Copy)
+pub struct ValueExt {}
+
+priv const ERR_EMPTY_INT: str = "cannot parse integer from empty string"
+priv const ERR_BAD_DIGIT: str = "invalid digit found in string"
+priv const ERR_POS_OVERFLOW: str = "number too large to fit in target type"
+priv const ERR_NEG_OVERFLOW: str = "number too small to fit in target type"
+priv const ERR_BAD_FLOAT: str = "invalid float literal"
+priv const ERR_BAD_BOOL: str = "provided string was not `true` or `false`"
+
+/// Zero-allocation decimal `u64` parser over raw UTF-8 bytes (supports optional leading `+`).
+@inline
+priv fn parse_u64_ascii_bytes(bytes: [u8]) -> u64 fails { std.Malformed, std.Overflow } {
+    let n: u64 = bytes.len()
+    if n == 0u64 {
+        fail std.Malformed { at: 0u64 }
+    }
+    let pos: u64 = 0u64
+    if bytes[0u64] == '+' {
+        pos = 1u64
+        if pos >= n {
+            fail std.Malformed { at: 1u64 }
+        }
+    }
+    let acc: u64 = 0u64
+    while pos < n {
+        let b: u8 = bytes[pos]
+        if b < '0' || b > '9' {
+            fail std.Malformed { at: pos }
+        }
+        let d: u64 = (b - '0').to_u64()
+        if acc > 1844674407370955161u64 || (acc == 1844674407370955161u64 && d > 5u64) {
+            fail std.Overflow {}
+        }
+        acc = acc * 10u64 + d
+        pos += 1u64
+    }
+    acc
+}
+
+/// Parses a UTF-8 argument value as `i64`. Zero allocations on success.
+pub fn parse_i64(s: view str) -> i64 fails { Error } {
+    if s.len() == 0u64 {
+        fail Error.ParsingFailed { value: "", reason: ERR_EMPTY_INT }
+    }
+    try {
+        std.num.parse_i64(s)?
+    } catch {
+        std.Malformed { .. } => fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_BAD_DIGIT },
+        std.Overflow { .. } => {
+            let reason: str = if s.byte(0u64) == '-' { ERR_NEG_OVERFLOW } else { ERR_POS_OVERFLOW }
+            fail Error.ParsingFailed { value: s.to_owned(), reason }
+        }
+    }
+}
+
+/// Parses a UTF-8 argument value as `i32`. Zero allocations on success.
+pub fn parse_i32(s: view str) -> i32 fails { Error } {
+    let v: i64 = parse_i64(s)?
+    if v < std.i32.MIN.to_i64() {
+        fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_NEG_OVERFLOW }
+    }
+    if v > std.i32.MAX.to_i64() {
+        fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_POS_OVERFLOW }
+    }
+    v.to_i32()
+}
+
+/// Parses a UTF-8 argument value as `u64`. Zero allocations on success.
+pub fn parse_u64(s: view str) -> u64 fails { Error } {
+    if s.len() == 0u64 {
+        fail Error.ParsingFailed { value: "", reason: ERR_EMPTY_INT }
+    }
+    try {
+        std.num.parse_u64(s)?
+    } catch {
+        std.Malformed { .. } => fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_BAD_DIGIT },
+        std.Overflow { .. } => fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_POS_OVERFLOW },
+    }
+}
+
+/// Parses a UTF-8 argument value as `u32`. Zero allocations on success.
+pub fn parse_u32(s: view str) -> u32 fails { Error } {
+    let v: u64 = parse_u64(s)?
+    if v > std.u32.MAX.to_u64() {
+        fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_POS_OVERFLOW }
+    }
+    v.to_u32()
+}
+
+/// Parses a UTF-8 argument value as `u16`. Zero allocations on success.
+pub fn parse_u16(s: view str) -> u16 fails { Error } {
+    let v: u64 = parse_u64(s)?
+    if v > std.u16.MAX.to_u64() {
+        fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_POS_OVERFLOW }
+    }
+    v.to_u16()
+}
+
+/// Parses a UTF-8 argument value as `f64`. Zero allocations on success.
+pub fn parse_f64(s: view str) -> f64 fails { Error } {
+    try {
+        std.num.parse_f64(s)?
+    } catch {
+        std.Malformed { .. } => fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_BAD_FLOAT },
+    }
+}
+
+/// Parses a UTF-8 argument value as `bool` (`"true"` or `"false"`). Zero allocations on success.
+pub fn parse_bool(s: view str) -> bool fails { Error } {
+    if s == "true" {
+        return true
+    }
+    if s == "false" {
+        return false
+    }
+    fail Error.ParsingFailed { value: s.to_owned(), reason: ERR_BAD_BOOL }
+}
+
+/// Converts a borrowed UTF-8 argument value into an owned `str`.
+@inline
+pub fn parse_string(s: view str) -> str {
+    s.to_owned()
+}
+
+/// Parses a UTF-8 argument value using a custom decoder closure.
+pub fn parse_with<T>(s: view str, f: view str -> Result<T, str>) -> T fails { Error } {
+    match f(s) {
+        .Ok(v) => v,
+        .Err(reason) => fail Error.ParsingFailed { value: s.to_owned(), reason },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Raw `[u8]` Value Parsers (Validate UTF-8 -> `NonUnicodeValue` on Invalid Bytes)
+// ---------------------------------------------------------------------------
+
+/// Validates that `raw` is valid UTF-8 and returns an owned `str`, or fails `NonUnicodeValue`.
+pub fn parse_string_bytes(raw: [u8]) -> str fails { Error } {
+    try {
+        std.bytes.to_str(raw)?
+    } catch {
+        std.Malformed { .. } => fail Error.NonUnicodeValue(raw.to_vec()),
+    }
+}
+
+/// Validates UTF-8 and parses raw argument bytes as `i64`. Zero allocations on success.
+pub fn parse_i64_bytes(raw: [u8]) -> i64 fails { Error } {
+    if !std.bytes.is_valid_utf8(raw) {
+        fail Error.NonUnicodeValue(raw.to_vec())
+    }
+    if raw.len() == 0u64 {
+        fail Error.ParsingFailed { value: "", reason: ERR_EMPTY_INT }
+    }
+    try {
+        std.num.parse_i64_bytes(raw)?
+    } catch {
+        std.Malformed { .. } => {
+            let s: str = std.bytes.to_str(raw) ?? ""
+            fail Error.ParsingFailed { value: s, reason: ERR_BAD_DIGIT }
+        }
+        std.Overflow { .. } => {
+            let s: str = std.bytes.to_str(raw) ?? ""
+            let reason: str = if raw[0u64] == '-' { ERR_NEG_OVERFLOW } else { ERR_POS_OVERFLOW }
+            fail Error.ParsingFailed { value: s, reason }
+        }
+    }
+}
+
+/// Validates UTF-8 and parses raw argument bytes as `i32`. Zero allocations on success.
+pub fn parse_i32_bytes(raw: [u8]) -> i32 fails { Error } {
+    let v: i64 = parse_i64_bytes(raw)?
+    if v < std.i32.MIN.to_i64() {
+        let s: str = std.bytes.to_str(raw) ?? ""
+        fail Error.ParsingFailed { value: s, reason: ERR_NEG_OVERFLOW }
+    }
+    if v > std.i32.MAX.to_i64() {
+        let s: str = std.bytes.to_str(raw) ?? ""
+        fail Error.ParsingFailed { value: s, reason: ERR_POS_OVERFLOW }
+    }
+    v.to_i32()
+}
+
+/// Validates UTF-8 and parses raw argument bytes as `u64`. Zero allocations on success.
+pub fn parse_u64_bytes(raw: [u8]) -> u64 fails { Error } {
+    if !std.bytes.is_valid_utf8(raw) {
+        fail Error.NonUnicodeValue(raw.to_vec())
+    }
+    if raw.len() == 0u64 {
+        fail Error.ParsingFailed { value: "", reason: ERR_EMPTY_INT }
+    }
+    try {
+        parse_u64_ascii_bytes(raw)?
+    } catch {
+        std.Malformed { .. } => {
+            let s: str = std.bytes.to_str(raw) ?? ""
+            fail Error.ParsingFailed { value: s, reason: ERR_BAD_DIGIT }
+        }
+        std.Overflow { .. } => {
+            let s: str = std.bytes.to_str(raw) ?? ""
+            fail Error.ParsingFailed { value: s, reason: ERR_POS_OVERFLOW }
+        }
+    }
+}
+
+/// Validates UTF-8 and parses raw argument bytes as `u32`. Zero allocations on success.
+pub fn parse_u32_bytes(raw: [u8]) -> u32 fails { Error } {
+    let v: u64 = parse_u64_bytes(raw)?
+    if v > std.u32.MAX.to_u64() {
+        let s: str = std.bytes.to_str(raw) ?? ""
+        fail Error.ParsingFailed { value: s, reason: ERR_POS_OVERFLOW }
+    }
+    v.to_u32()
+}
+
+/// Validates UTF-8 and parses raw argument bytes as `f64`. Zero allocations on success.
+pub fn parse_f64_bytes(raw: [u8]) -> f64 fails { Error } {
+    if !std.bytes.is_valid_utf8(raw) {
+        fail Error.NonUnicodeValue(raw.to_vec())
+    }
+    try {
+        std.num.parse_f64_bytes(raw)?
+    } catch {
+        std.Malformed { .. } => {
+            let s: str = std.bytes.to_str(raw) ?? ""
+            fail Error.ParsingFailed { value: s, reason: ERR_BAD_FLOAT }
+        }
+    }
+}
+
+/// Validates UTF-8 and parses raw argument bytes as `bool`. Zero allocations on success.
+pub fn parse_bool_bytes(raw: [u8]) -> bool fails { Error } {
+    if !std.bytes.is_valid_utf8(raw) {
+        fail Error.NonUnicodeValue(raw.to_vec())
+    }
+    if bytes_eq(raw, "true") {
+        return true
+    }
+    if bytes_eq(raw, "false") {
+        return false
+    }
+    let s: str = std.bytes.to_str(raw) ?? ""
+    fail Error.ParsingFailed { value: s, reason: ERR_BAD_BOOL }
+}
+
+/// Validates UTF-8 and parses raw argument bytes via a custom decoder closure.
+pub fn parse_with_bytes<T>(raw: [u8], f: [u8] -> Result<T, str>) -> T fails { Error } {
+    if !std.bytes.is_valid_utf8(raw) {
+        fail Error.NonUnicodeValue(raw.to_vec())
+    }
+    match f(raw) {
+        .Ok(v) => v,
+        .Err(reason) => {
+            let s: str = std.bytes.to_str(raw) ?? ""
+            fail Error.ParsingFailed { value: s, reason }
+        }
+    }
+}
+
+// Companion methods on `ValueExt` for discoverability (`ValueExt.parse_i64`, etc.)
+@inline pub fn ValueExt.parse_i64(s: view str) -> i64 fails { Error } { parse_i64(s)? }
+@inline pub fn ValueExt.parse_i32(s: view str) -> i32 fails { Error } { parse_i32(s)? }
+@inline pub fn ValueExt.parse_u64(s: view str) -> u64 fails { Error } { parse_u64(s)? }
+@inline pub fn ValueExt.parse_u32(s: view str) -> u32 fails { Error } { parse_u32(s)? }
+@inline pub fn ValueExt.parse_u16(s: view str) -> u16 fails { Error } { parse_u16(s)? }
+@inline pub fn ValueExt.parse_f64(s: view str) -> f64 fails { Error } { parse_f64(s)? }
+@inline pub fn ValueExt.parse_bool(s: view str) -> bool fails { Error } { parse_bool(s)? }
+@inline pub fn ValueExt.parse_string(s: view str) -> str { parse_string(s) }
+@inline pub fn ValueExt.parse_with<T>(s: view str, f: view str -> Result<T, str>) -> T fails { Error } { parse_with<T>(s, f)? }
+@inline pub fn ValueExt.parse_string_bytes(raw: [u8]) -> str fails { Error } { parse_string_bytes(raw)? }
+@inline pub fn ValueExt.parse_i64_bytes(raw: [u8]) -> i64 fails { Error } { parse_i64_bytes(raw)? }
+@inline pub fn ValueExt.parse_u64_bytes(raw: [u8]) -> u64 fails { Error } { parse_u64_bytes(raw)? }
+@inline pub fn ValueExt.parse_f64_bytes(raw: [u8]) -> f64 fails { Error } { parse_f64_bytes(raw)? }
+@inline pub fn ValueExt.parse_bool_bytes(raw: [u8]) -> bool fails { Error } { parse_bool_bytes(raw)? }

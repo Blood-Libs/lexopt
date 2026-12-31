@@ -1,0 +1,464 @@
+/// Zero-allocation POSIX/GNU command-line argument parser (`Parser`) over borrowed
+/// `[str]` slices, plus owned `OwnedParser` convenience (`Parser.from_vec`).
+///
+/// 100% pedantic parity with `lexopt 0.3.2` and `@budget(max_heap_allocs: 0)` across
+/// construction, `next()`, `value()`, `optional_value()`, `values()`, `raw_args()`,
+/// `try_raw_args()`, and `bin_name()`.
+namespace lexopt
+
+@derive(Copy, std.Eq)
+priv enum StrState {
+    Ready,
+    PendingValue { tok: u64, val_start: u64 },
+    Shorts { tok: u64, pos: u64 },
+    FinishedOpts,
+}
+
+@derive(Copy, std.Eq)
+priv enum StrLastOpt {
+    None,
+    Short(u32),
+    Long { tok: u64, end: u64 },
+}
+
+/// Zero-allocation command-line parser over a borrowed `[str]` slice.
+///
+/// Use `.clone()` to snapshot/rewind parser state with zero heap allocations.
+pub struct Parser {
+    priv args: [str],
+    priv idx: u64,
+    priv state: StrState,
+    priv last_opt: StrLastOpt,
+    priv has_bin: bool,
+    priv short_equals: bool,
+}
+
+/// Creates a `Parser` where the first element (`args[0]`) is the binary name,
+/// matching `lexopt::Parser::from_iter`. Zero heap allocations.
+@inline
+pub fn Parser.from_iter(args: [str]) -> Parser {
+    let has_bin: bool = args.len() > 0u64
+    let start: u64 = if has_bin { 1u64 } else { 0u64 }
+    Parser {
+        args,
+        idx: start,
+        state: StrState.Ready,
+        last_opt: StrLastOpt.None,
+        has_bin,
+        short_equals: true,
+    }
+}
+
+/// Creates a `Parser` from arguments without a leading binary name,
+/// matching `lexopt::Parser::from_args`. `bin_name()` returns `.None`.
+@inline
+pub fn Parser.from_args(args: [str]) -> Parser {
+    Parser {
+        args,
+        idx: 0u64,
+        state: StrState.Ready,
+        last_opt: StrLastOpt.None,
+        has_bin: false,
+        short_equals: true,
+    }
+}
+
+/// Alias for `Parser.from_args` over a borrowed `[str]` slice. Zero heap allocations.
+@inline
+pub fn Parser.from_slice(args: [str]) -> Parser {
+    Parser.from_args(args)
+}
+
+/// Creates a zero-allocation `BytesParser` over a flat packed `ArgvSlice` where
+/// the first element is the binary name (`argv[0]`).
+@inline
+pub fn Parser.from_flat_argv(argv: ArgvSlice) -> BytesParser {
+    BytesParser.from_flat_argv(argv)
+}
+
+/// Creates a zero-allocation `BytesParser` over a flat packed `ArgvSlice` without
+/// a binary name (`bin_name_bytes()` returns `.None`).
+@inline
+pub fn Parser.from_flat_args(argv: ArgvSlice) -> BytesParser {
+    BytesParser.from_flat_args(argv)
+}
+
+/// Creates an `OwnedParser` owning a `Vec<str>` where `args[0]` is the binary name.
+@inline
+pub fn Parser.from_vec(move args: Vec<str>) -> OwnedParser {
+    OwnedParser.from_vec(move args)
+}
+
+/// Creates an `OwnedParser` owning a `Vec<str>` without a binary name.
+@inline
+pub fn Parser.from_args_vec(move args: Vec<str>) -> OwnedParser {
+    OwnedParser.from_args_vec(move args)
+}
+
+/// Configures whether `-o=value` strips the leading `=` for short options (default `true`).
+@inline
+pub fn Parser.set_short_equals(mut p: Parser, on: bool) {
+    p.short_equals = on
+}
+
+/// Returns whether `-o=value` equals-sign parsing is currently enabled.
+@inline
+pub fn Parser.short_equals(p: Parser) -> bool {
+    p.short_equals
+}
+
+/// Returns the current parser state for inspection.
+@inline
+pub fn Parser.state(p: Parser) -> ParserState {
+    match p.state {
+        StrState.Ready => ParserState.Ready,
+        StrState.PendingValue { .. } => ParserState.PendingValue,
+        StrState.Shorts { .. } => ParserState.InShorts,
+        StrState.FinishedOpts => ParserState.FinishedOpts,
+    }
+}
+
+/// Returns the binary name (`argv[0]`) if constructed with `from_iter`. Zero allocations.
+@inline
+pub fn Parser.bin_name(p: Parser) -> Option<view str> {
+    if p.has_bin && p.args.len() > 0u64 {
+        .Some(p.args[0u64])
+    } else {
+        .None
+    }
+}
+
+/// Returns `true` iff the parser is midway through an argument (`optional_value()` would return `.Some`).
+@inline
+pub fn Parser.has_pending(p: Parser) -> bool {
+    match p.state {
+        StrState.Ready | StrState.FinishedOpts => false,
+        StrState.PendingValue { .. } => true,
+        StrState.Shorts { tok, pos } => pos < p.args[tok].len(),
+    }
+}
+
+/// Formats the last emitted option (`-x` or `--opt`) for error diagnostics.
+priv fn Parser.format_last_option(p: Parser) -> Option<str> {
+    match p.last_opt {
+        StrLastOpt.None => .None,
+        StrLastOpt.Short(ch) => .Some(format_short_option(ch)),
+        StrLastOpt.Long { tok, end } => .Some(p.args[tok][0u64..end].clone()),
+    }
+}
+
+/// Internal span extraction for `optional_value()` returning `(tok, start, end, had_eq)`.
+priv fn Parser.raw_optional_span(mut p: Parser) -> Option<(u64, u64, u64, bool)> {
+    match p.state {
+        StrState.PendingValue { tok, val_start } => {
+            p.state = StrState.Ready
+            .Some((tok, val_start, p.args[tok].len(), true))
+        }
+        StrState.Shorts { tok, pos } => {
+            p.state = StrState.Ready
+            let len: u64 = p.args[tok].len()
+            if pos >= len {
+                return .None
+            }
+            let start: u64 = pos
+            let had_eq: bool = false
+            if p.args[tok].byte(start) == '=' && p.short_equals {
+                start += 1u64
+                had_eq = true
+            }
+            .Some((tok, start, len, had_eq))
+        }
+        StrState.FinishedOpts => .None,
+        StrState.Ready => .None,
+    }
+}
+
+/// Returns `true` iff the next unconsumed argument is a normal value (not starting with `-`,
+/// or literal `"-"`, or after `--`). Precondition: `!p.has_pending()`.
+priv fn Parser.next_is_normal(p: Parser) -> bool {
+    if p.idx >= p.args.len() {
+        return false
+    }
+    if p.state is StrState.FinishedOpts {
+        return true
+    }
+    let len: u64 = p.args[p.idx].len()
+    if len == 0u64 {
+        return true
+    }
+    if len == 1u64 && p.args[p.idx].byte(0u64) == '-' {
+        return true
+    }
+    p.args[p.idx].byte(0u64) != '-'
+}
+
+/// Gets the next option or positional argument, or `.None` when exhausted.
+///
+/// Fails `Error.UnexpectedValue` if the previous option carried an unconsumed attached
+/// value (`--opt=val` or `-o=val` when `short_equals` is enabled). Zero heap allocations
+/// on all non-error paths (and on error paths when option/value fit inline SSO).
+pub fn Parser.next(mut p: Parser) -> Option<Arg> fails { Error } {
+    while true {
+        match p.state {
+            StrState.PendingValue { tok, val_start } => {
+                p.state = StrState.Ready
+                let opt: str = p.format_last_option() ?? ""
+                let end: u64 = p.args[tok].len()
+                let val: str = p.args[tok][val_start..end].clone()
+                fail Error.UnexpectedValue { option: opt, value: val }
+            }
+            StrState.Shorts { tok, pos } => {
+                let len: u64 = p.args[tok].len()
+                if pos >= len {
+                    p.state = StrState.Ready
+                } else {
+                    let b: [u8] = p.args[tok]
+                    let .Some(step) = first_codepoint(b[pos..len]) else {
+                        p.state = StrState.Ready
+                        continue
+                    }
+                    if step.valid && step.ch == '=' && pos > 1u64 && p.short_equals {
+                        let opt: str = p.format_last_option() ?? ""
+                        let .Some((vtok, vstart, vend, _)) = p.raw_optional_span() else {
+                            fail Error.UnexpectedValue { option: opt, value: "" }
+                        }
+                        let val: str = p.args[vtok][vstart..vend].clone()
+                        fail Error.UnexpectedValue { option: opt, value: val }
+                    }
+                    p.state = StrState.Shorts { tok, pos: pos + step.len }
+                    p.last_opt = StrLastOpt.Short(step.ch)
+                    return .Some(Arg.Short(step.ch))
+                }
+            }
+            StrState.FinishedOpts => {
+                if p.idx >= p.args.len() {
+                    return .None
+                }
+                let idx: u64 = p.idx
+                p.idx += 1u64
+                return .Some(Arg.Value(p.args[idx]))
+            }
+            StrState.Ready => {
+                if p.idx >= p.args.len() {
+                    return .None
+                }
+                let idx: u64 = p.idx
+                p.idx += 1u64
+                let len: u64 = p.args[idx].len()
+                if len == 2u64 && p.args[idx].byte(0u64) == '-' && p.args[idx].byte(1u64) == '-' {
+                    p.state = StrState.FinishedOpts
+                } else if len >= 2u64 && p.args[idx].byte(0u64) == '-' && p.args[idx].byte(1u64) == '-' {
+                    let b: [u8] = p.args[idx]
+                    let eq: u64 = std.bytes.find_byte(b, 2u64, len, '=')
+                    if eq < len {
+                        p.state = StrState.PendingValue { tok: idx, val_start: eq + 1u64 }
+                        p.last_opt = StrLastOpt.Long { tok: idx, end: eq }
+                        return .Some(Arg.Long(p.args[idx][2u64..eq]))
+                    }
+                    p.last_opt = StrLastOpt.Long { tok: idx, end: len }
+                    return .Some(Arg.Long(p.args[idx][2u64..len]))
+                } else if len > 1u64 && p.args[idx].byte(0u64) == '-' {
+                    p.state = StrState.Shorts { tok: idx, pos: 1u64 }
+                } else {
+                    return .Some(Arg.Value(p.args[idx]))
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Gets an attached value only (`-oval`, `-o=val`, `--opt=val`), returning `.None` if
+/// no value is attached to the current option. Zero heap allocations.
+pub fn Parser.optional_value(mut p: Parser) -> Option<view str> {
+    let .Some((tok, start, end, _)) = p.raw_optional_span() else {
+        return .None
+    }
+    .Some(p.args[tok][start..end])
+}
+
+/// Gets a value for the current option (attached or the next argv element, even if it
+/// starts with `-`). Fails `Error.MissingValue` if no argument remains. Zero allocations.
+pub fn Parser.value(mut p: Parser) -> view str fails { Error } {
+    if p.raw_optional_span() is .Some((tok, start, end, _)) {
+        return p.args[tok][start..end]
+    }
+    if p.idx < p.args.len() {
+        let idx: u64 = p.idx
+        p.idx += 1u64
+        return p.args[idx]
+    }
+    fail Error.MissingValue { option: p.format_last_option() }
+}
+
+/// Validates that at least one value is available and returns a lazy `Values` handle
+/// without eagerly consuming any argument. Fails `Error.MissingValue` otherwise.
+pub fn Parser.values(p: Parser) -> Values fails { Error } {
+    if p.has_pending() || p.next_is_normal() {
+        Values { took_first: false, finished: false }
+    } else {
+        fail Error.MissingValue { option: p.format_last_option() }
+    }
+}
+
+/// Yields the next value in a multi-value option sequence (`Values`), or `.None` at the
+/// next option / `--` / end of input / after an `=`-joined single value. Zero allocations.
+pub fn Values.next(mut v: Values, mut p: Parser) -> Option<view str> {
+    if v.finished {
+        return .None
+    }
+    if v.took_first {
+        if !p.next_is_normal() {
+            v.finished = true
+            return .None
+        }
+        let idx: u64 = p.idx
+        p.idx += 1u64
+        return .Some(p.args[idx])
+    }
+    if p.raw_optional_span() is .Some((tok, start, end, had_eq)) {
+        if had_eq {
+            v.finished = true
+        }
+        v.took_first = true
+        return .Some(p.args[tok][start..end])
+    }
+    v.took_first = true
+    if !p.next_is_normal() {
+        v.finished = true
+        return .None
+    }
+    let idx: u64 = p.idx
+    p.idx += 1u64
+    .Some(p.args[idx])
+}
+
+/// Collects all remaining values from `v` into an owned `Vec<str>`.
+pub fn Values.collect(mut v: Values, mut p: Parser) -> Vec<str> {
+    let out: Vec<str> = []
+    while true {
+        let .Some(item) = v.next(mut p) else { break }
+        out.push(item.to_owned())
+    }
+    out
+}
+
+/// Returns a `RawArgs` handle over remaining raw arguments.
+///
+/// Fails `Error.UnexpectedValue` (consuming the pending value so a retry succeeds) if an
+/// attached value or short-option cluster remainder is pending.
+pub fn Parser.raw_args(mut p: Parser) -> RawArgs fails { Error } {
+    if p.raw_optional_span() is .Some((tok, start, end, _)) {
+        let opt: str = p.format_last_option() ?? ""
+        let val: str = p.args[tok][start..end].clone()
+        fail Error.UnexpectedValue { option: opt, value: val }
+    }
+    RawArgs { active: true }
+}
+
+/// Returns `.Some(RawArgs)` iff no attached value or short-option remainder is pending,
+/// without consuming anything on `.None`. Zero heap allocations.
+@inline
+pub fn Parser.try_raw_args(p: Parser) -> Option<RawArgs> {
+    if p.has_pending() {
+        .None
+    } else {
+        .Some(RawArgs { active: true })
+    }
+}
+
+/// Peeks the next raw argument without consuming it. Zero heap allocations.
+@inline
+pub fn RawArgs.peek(r: RawArgs, p: Parser) -> Option<view str> {
+    if !r.active || p.idx >= p.args.len() {
+        .None
+    } else {
+        .Some(p.args[p.idx])
+    }
+}
+
+/// Consumes and returns the next raw argument, advancing `p`. Zero heap allocations.
+@inline
+pub fn RawArgs.next(r: RawArgs, mut p: Parser) -> Option<view str> {
+    if !r.active || p.idx >= p.args.len() {
+        return .None
+    }
+    let idx: u64 = p.idx
+    p.idx += 1u64
+    .Some(p.args[idx])
+}
+
+/// Consumes and returns the next raw argument iff `pred` returns `true` for it.
+pub fn RawArgs.next_if(r: RawArgs, mut p: Parser, pred: view str -> bool) -> Option<view str> {
+    if !r.active || p.idx >= p.args.len() {
+        return .None
+    }
+    let idx: u64 = p.idx
+    if pred(p.args[idx]) {
+        p.idx += 1u64
+        .Some(p.args[idx])
+    } else {
+        .None
+    }
+}
+
+/// Returns the remaining unconsumed raw arguments as a zero-copy slice.
+@inline
+pub fn RawArgs.as_slice(r: RawArgs, p: Parser) -> [str] {
+    if !r.active || p.idx >= p.args.len() {
+        p.args[p.args.len()..p.args.len()]
+    } else {
+        p.args[p.idx..p.args.len()]
+    }
+}
+
+/// Collects all remaining raw arguments into an owned `Vec<str>`, advancing `p` to EOF.
+pub fn RawArgs.collect(r: RawArgs, mut p: Parser) -> Vec<str> {
+    let out: Vec<str> = []
+    while true {
+        let .Some(item) = r.next(mut p) else { break }
+        out.push(item.to_owned())
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Owned `Vec<str>` Wrapper (`OwnedParser`)
+// ---------------------------------------------------------------------------
+
+/// Owned argv wrapper for `Vec<str>` inputs (`Parser.from_vec` / `Parser.from_args_vec`).
+///
+/// Borrow a zero-allocation `Parser` via `owned.parser()`, or parse directly from a
+/// caller-owned `Vec<str>` via `Parser.from_iter(vec.view_of())`.
+pub struct OwnedParser {
+    priv storage: Vec<str>,
+    priv has_bin: bool,
+}
+
+/// Constructs an `OwnedParser` where `args[0]` is the binary name.
+@inline
+pub fn OwnedParser.from_vec(move args: Vec<str>) -> OwnedParser {
+    OwnedParser { storage: move args, has_bin: true }
+}
+
+/// Constructs an `OwnedParser` without a binary name.
+@inline
+pub fn OwnedParser.from_args_vec(move args: Vec<str>) -> OwnedParser {
+    OwnedParser { storage: move args, has_bin: false }
+}
+
+/// Borrows a zero-allocation `Parser` over the owned arguments.
+@inline
+pub fn OwnedParser.parser(o: OwnedParser) -> Parser {
+    if o.has_bin {
+        Parser.from_iter(o.storage.view_of())
+    } else {
+        Parser.from_args(o.storage.view_of())
+    }
+}
+
+/// Returns the underlying `Vec<str>` slice.
+@inline
+pub fn OwnedParser.as_slice(o: OwnedParser) -> [str] {
+    o.storage.view_of()
+}
