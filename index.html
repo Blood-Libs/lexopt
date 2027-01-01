@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>lexopt | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="lexopt (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) minimalist pedantic POSIX/GNU CLI argument parser: borrowed-slice &amp; flat packed argv bytes">
+  <link rel="canonical" href="https://blood-libs.github.io/lexopt/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="lexopt | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="lexopt (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) minimalist pedantic POSIX/GNU CLI argument parser: borrowed-slice &amp; flat packed argv bytes">
+  <meta property="og:url" content="https://blood-libs.github.io/lexopt/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="lexopt | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="lexopt (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) minimalist pedantic POSIX/GNU CLI argument parser: borrowed-slice &amp; flat packed argv bytes">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "lexopt", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) minimalist pedantic POSIX/GNU CLI argument parser: borrowed-slice & flat packed argv bytes parsers, 100% @budget(max_heap_allocs: 0) & lexopt 0.3.2 parity", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/lexopt", "url": "https://blood-libs.github.io/lexopt/", "license": "https://opensource.org/licenses/MIT", "keywords": ["argument-parser", "blood", "blood-lang", "cli", "getopt", "posix", "wasm32", "zero-alloc", "lexopt"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">lexopt</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/lexopt" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>lexopt</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) minimalist pedantic POSIX/GNU CLI argument parser: borrowed-slice &amp; flat packed argv bytes parsers, 100% @budget(max_heap_allocs: 0) &amp; lexopt 0.3.2 parity</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>MIT</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/lexopt" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/lexopt/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/lexopt@v0.1.0</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;lexopt&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <div class="caveat-box">
+            <strong>Benchmark pending</strong>
+            <p>This package has not yet been added to the <a href="../benchmarks/">Blood-Libs/benchmarks</a> results snapshot. Latency, WASM32, ELF size, and RSS figures will appear here automatically once measured with anti-cheat checksum verification.</p>
+          </div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>A minimalist, pedantic POSIX/GNU command-line argument parser written in 100% pure Blood (<code>v0.0.26</code>), faithful to <a href="https://github.com/blyxxyz/lexopt" rel="noopener"><code>lexopt 0.3.2</code></a> with <strong>zero heap allocations</strong> (<code>@budget(max_heap_allocs: 0)</code>) across borrowed-slice and flat-argv parsing.</p>
+<ul><li><strong>Pure &amp; Freestanding:</strong> <code>caps: []</code>, <code>0 unsafe</code>, <code>0 extern service</code>, zero external dependencies (<code>std</code> only), <code>wasm32-unknown-unknown</code> ready.</li><li><strong>Zero-Allocation Hot Path:</strong> <code>Parser</code> (<code>[str]</code>), <code>BytesParser</code> (flat packed <code>ArgvSlice</code>), and <code>BytesSliceParser</code> (<code>[[u8]]</code>) borrow directly from caller memory with zero heap allocations across <code>next()</code>, <code>value()</code>, <code>optional_value()</code>, <code>values()</code>, <code>raw_args()</code>, <code>try_raw_args()</code>, <code>bin_name()</code>, and <code>Error.format_into()</code>.</li><li><strong>Pedantic <code>lexopt 0.3.2</code> Semantics:</strong> clustered short flags (<code>-abc</code>), attached and separate values (<code>-ofile</code>, <code>-o=file</code>, <code>-o file</code>, <code>--long=value</code>, <code>--long=</code>), dynamic <code>set_short_equals(bool)</code>, <code>--</code> end-of-options separator, single <code>-</code> as positional argument, <code>UnexpectedValue</code> when an attached value is not consumed, lazy multi-value <code>values()</code>, safe lookahead via <code>try_raw_args()</code>, Unicode short flags (<code>-µ</code>, <code>-é</code>, <code>-💣</code>), and raw non-UTF-8 byte preservation in <code>BytesParser</code>.</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<p>Add <code>lexopt</code> to your <code>package.blood</code>:</p>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_cli&quot;</span>
+    version: <span class="tok-str">&quot;0.1.0&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    caps: []
+    deps: [
+        <span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;lexopt&quot;</span>, caps: [] }
+    ]
+}</code></pre></div>
+<h2 id="doc-quick-start">Quick Start<a class="heading-anchor" href="#doc-quick-start" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2">namespace my_cli
+
+<span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Config {
+    <span class="tok-kw">pub</span> thing: <span class="tok-type">str</span>,
+    <span class="tok-kw">pub</span> number: <span class="tok-type">u32</span>,
+    <span class="tok-kw">pub</span> shout: <span class="tok-type">bool</span>,
+}
+
+<span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_args(argv: [<span class="tok-type">str</span>]) -&gt; Config <span class="tok-kw">fails</span> { lexopt.Error } {
+    <span class="tok-kw">let</span> thing: <span class="tok-type">Option</span>&lt;<span class="tok-type">str</span>&gt; = .None
+    <span class="tok-kw">let</span> number: <span class="tok-type">u32</span> = <span class="tok-num">1u32</span>
+    <span class="tok-kw">let</span> shout: <span class="tok-type">bool</span> = <span class="tok-kw">false</span>
+    <span class="tok-kw">let</span> p: lexopt.Parser = lexopt.Parser.from_iter(argv)
+
+    <span class="tok-kw">while</span> <span class="tok-kw">true</span> {
+        <span class="tok-kw">let</span> .Some(arg) = p.next()? <span class="tok-kw">else</span> { <span class="tok-kw">break</span> }
+        <span class="tok-kw">match</span> arg {
+            lexopt.Arg.Short(&#x27;n&#x27;) | lexopt.Arg.Long(&quot;number&quot;) =&gt; {
+                number = lexopt.parse_u32(p.value()?)?
+            }
+            lexopt.Arg.Long(<span class="tok-str">&quot;shout&quot;</span>) =&gt; {
+                shout = <span class="tok-kw">true</span>
+            }
+            lexopt.Arg.Value(val) <span class="tok-kw">if</span> thing.is_none() =&gt; {
+                thing = .Some(lexopt.parse_string(val))
+            }
+            _ =&gt; fail arg.unexpected(),
+        }
+    }
+
+    <span class="tok-kw">let</span> .Some(target) = thing <span class="tok-kw">else</span> {
+        fail lexopt.Error.from_str(<span class="tok-str">&quot;missing argument THING&quot;</span>)
+    }
+    Config { thing: target, number, shout }
+}</code></pre></div>
+<h2 id="doc-flat-packed-argv-argvslice-bytesparser">Flat Packed Argv (<code>ArgvSlice</code> + <code>BytesParser</code>)<a class="heading-anchor" href="#doc-flat-packed-argv-argvslice-bytesparser" aria-label="Link to section">#</a></h2>
+<p>For zero-allocation parsing over binary buffers, Linux <code>/proc/self/cmdline</code> NUL-delimited buffers, or raw non-UTF-8 OS byte slices:</p>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-3"><span class="tok-com">// Supports u32-prefixed, u16-prefixed, NUL-delimited, or explicit [ArgSpan] tables:</span>
+<span class="tok-kw">let</span> argv: lexopt.ArgvSlice = lexopt.ArgvSlice.from_nul_delimited(cmdline_bytes)
+<span class="tok-kw">let</span> p: lexopt.BytesParser = lexopt.Parser.from_flat_argv(argv)
+<span class="tok-kw">while</span> <span class="tok-kw">true</span> {
+    <span class="tok-kw">let</span> .Some(arg) = p.next()? <span class="tok-kw">else</span> { <span class="tok-kw">break</span> }
+    <span class="tok-kw">match</span> arg {
+        lexopt.BytesArg.Short(&#x27;o&#x27;) =&gt; {
+            <span class="tok-kw">let</span> raw_path: [<span class="tok-type">u8</span>] = p.value()? <span class="tok-com">// preserves invalid UTF-8 bytes verbatim</span>
+        }
+        lexopt.BytesArg.Long(name) <span class="tok-kw">if</span> lexopt.bytes_eq(name, <span class="tok-str">&quot;count&quot;</span>) =&gt; {
+            <span class="tok-kw">let</span> count: <span class="tok-type">u64</span> = lexopt.parse_u64_bytes(p.value()?)?
+        }
+        _ =&gt; fail arg.unexpected(),
+    }
+}</code></pre></div>
+<h2 id="doc-parity-with-lexopt-032">Parity with <code>lexopt 0.3.2</code><a class="heading-anchor" href="#doc-parity-with-lexopt-032" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Feature</th><th><code>lexopt 0.3.2</code> (Rust)</th><th><code>lexopt</code> (Blood)</th><th>Allocation Profile</th></tr></thead><tbody><tr><td><code>Parser.from_iter</code> / <code>from_args</code> / <code>from_slice</code></td><td><code>Parser::from_iter</code> / <code>from_args</code></td><td>Full parity</td><td><strong>0 heap allocs</strong></td></tr><tr><td><code>Parser.from_vec</code> / <code>from_args_vec</code></td><td>Owned <code>Vec&lt;OsString&gt;</code></td><td><code>OwnedParser</code></td><td>Caller-owned <code>Vec&lt;str&gt;</code></td></tr><tr><td>Flat packed argv (<code>ArgvSlice</code>) &amp; <code>[[u8]]</code></td><td>N/A</td><td><code>BytesParser</code> / <code>BytesSliceParser</code></td><td><strong>0 heap allocs</strong></td></tr><tr><td><code>next()</code>, <code>Arg::{Short, Long, Value}</code></td><td>Full</td><td>Full (<code>Arg</code> + <code>BytesArg</code>)</td><td><strong>0 heap allocs</strong></td></tr><tr><td><code>value()</code>, <code>optional_value()</code></td><td>Full</td><td>Full</td><td><strong>0 heap allocs</strong></td></tr><tr><td>Lazy <code>values()</code> (<code>-a=b c</code> vs <code>-ab c</code>)</td><td><code>ValuesIter</code></td><td><code>Values</code> / <code>BytesValues</code></td><td><strong>0 heap allocs</strong></td></tr><tr><td><code>raw_args()</code>, <code>try_raw_args()</code></td><td><code>RawArgs</code> (<code>peek</code>, <code>next_if</code>, <code>as_slice</code>)</td><td><code>RawArgs</code> / <code>BytesRawArgs</code></td><td><strong>0 heap allocs</strong></td></tr><tr><td><code>bin_name()</code>, <code>set_short_equals(bool)</code></td><td>Full</td><td>Full</td><td><strong>0 heap allocs</strong></td></tr><tr><td><code>Parser.state()</code> inspection</td><td>Private</td><td>Public <code>ParserState</code></td><td><strong>0 heap allocs</strong></td></tr><tr><td><code>ValueExt</code> typed value parsers</td><td><code>parse</code>, <code>parse_with</code>, <code>string</code></td><td><code>parse_{i64,i32,u64,u32,u16,f64,bool,string,with}</code> + <code>*_bytes</code></td><td><strong>0 heap allocs</strong> on success</td></tr><tr><td><code>Error</code> diagnostics (<code>Display</code>)</td><td>Exact messages</td><td><code>Error.format_into(mut out)</code> / <code>Error.format()</code></td><td><strong>0 heap allocs</strong> into pre-sized <code>Bytes</code></td></tr><tr><td>Non-UTF-8 short/long/value bytes</td><td>Unix <code>OsString</code></td><td><code>BytesParser</code> / <code>BytesSliceParser</code> (RFC 3629 maximal subpart)</td><td><strong>0 heap allocs</strong> on non-error paths</td></tr><tr><td><code>Parser::from_env()</code></td><td>Calls <code>std::env::args_os()</code></td><td>Pass <code>std.os.args()</code> to <code>Parser.from_args(args.view_of())</code></td><td>Keeps library <code>caps: []</code></td></tr></tbody></table></div>
+<h2 id="doc-testing-verification">Testing &amp; Verification<a class="heading-anchor" href="#doc-testing-verification" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">sh</span><button type="button" class="copy-btn" data-copy="doc-code-4" aria-label="Copy sh snippet">Copy</button></div><pre><code id="doc-code-4"><span class="tok-kw">blood</span> <span class="tok-kw">check</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">lint</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">test</span> --engine vm</code></pre></div>
+<h2 id="doc-license">License<a class="heading-anchor" href="#doc-license" aria-label="Link to section">#</a></h2>
+<p>MIT License — see <a href="https://github.com/Blood-Libs/lexopt/blob/main/LICENSE" rel="noopener">LICENSE</a> and <a href="https://github.com/Blood-Libs/lexopt/blob/main/NOTICE.md" rel="noopener">NOTICE.md</a>.</p></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">11 Blood files, 3,423 LOC, 26 public functions, and 18 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 10 of 10 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="bytes_parser.blood  pub struct bytesparser"><summary><span class="mod-file">bytes_parser.blood</span><span class="mod-meta mod-hide-sm">427 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BytesParser</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/lexopt/blob/main/bytes_parser.blood" rel="noopener">View bytes_parser.blood on GitHub</a></p></div></details><details class="module-row" data-search="parser.blood  pub struct parser pub struct ownedparser"><summary><span class="mod-file">parser.blood</span><span class="mod-meta mod-hide-sm">464 LOC</span><span class="mod-meta mod-hide-sm">2 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Parser</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> OwnedParser</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/lexopt/blob/main/parser.blood" rel="noopener">View parser.blood on GitHub</a></p></div></details><details class="module-row" data-search="slice_bytes_parser.blood  pub struct bytessliceparser"><summary><span class="mod-file">slice_bytes_parser.blood</span><span class="mod-meta mod-hide-sm">334 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BytesSliceParser</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/lexopt/blob/main/slice_bytes_parser.blood" rel="noopener">View slice_bytes_parser.blood on GitHub</a></p></div></details><details class="module-row" data-search="types.blood  pub enum parserstate pub enum arg pub enum bytesarg pub enum error pub struct argspan pub enum argvencoding pub struct argvslice pub struct values pub struct rawargs pub struct bytesvalues pub struct bytesrawargs"><summary><span class="mod-file">types.blood</span><span class="mod-meta mod-hide-sm">303 LOC</span><span class="mod-meta mod-hide-sm">11 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> ParserState</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> Arg</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> BytesArg</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> Error</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ArgSpan</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> ArgvEncoding</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ArgvSlice</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Values</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> RawArgs</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BytesValues</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BytesRawArgs</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/lexopt/blob/main/types.blood" rel="noopener">View types.blood on GitHub</a></p></div></details><details class="module-row" data-search="utf8.blood pub fn first_codepoint(bytes: [u8]) -&gt; option&lt;codepointstep&gt; pub fn bytes_eq(a: [u8], b: [u8]) -&gt; bool pub fn push_utf8_lossy(mut out: std.bytes.bytes, bytes: [u8]) pub fn bytes_to_str_lossy(bytes: [u8]) -&gt; str pub fn bytes_eq_lossy(raw: [u8], expected: view str) -&gt; bool pub fn push_debug_bytes(mut out: std.bytes.bytes, bytes: [u8]) pub fn push_debug_str(mut out: std.bytes.bytes, s: view str) pub fn format_short_option(ch: u32) -&gt; str pub fn format_long_option(name: view str) -&gt; str pub const replacement_char pub struct codepointstep"><summary><span class="mod-file">utf8.blood</span><span class="mod-meta mod-hide-sm">355 LOC</span><span class="mod-meta mod-hide-sm">2 types</span><span class="mod-meta">9 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> REPLACEMENT_CHAR</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> CodepointStep</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> first_codepoint(bytes: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">Option</span>&lt;CodepointStep&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> bytes_eq(a: [<span class="tok-type">u8</span>], b: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> push_utf8_lossy(<span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>, bytes: [<span class="tok-type">u8</span>])</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> bytes_to_str_lossy(bytes: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">str</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> bytes_eq_lossy(raw: [<span class="tok-type">u8</span>], expected: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> push_debug_bytes(<span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>, bytes: [<span class="tok-type">u8</span>])</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> push_debug_str(<span class="tok-kw">mut</span> out: std.bytes.<span class="tok-type">Bytes</span>, s: view <span class="tok-type">str</span>)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> format_short_option(ch: <span class="tok-type">u32</span>) -&gt; <span class="tok-type">str</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> format_long_option(name: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">str</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/lexopt/blob/main/utf8.blood" rel="noopener">View utf8.blood on GitHub</a></p></div></details><details class="module-row" data-search="value_ext.blood pub fn parse_i64(s: view str) -&gt; i64 fails pub fn parse_i32(s: view str) -&gt; i32 fails pub fn parse_u64(s: view str) -&gt; u64 fails pub fn parse_u32(s: view str) -&gt; u32 fails pub fn parse_u16(s: view str) -&gt; u16 fails pub fn parse_f64(s: view str) -&gt; f64 fails pub fn parse_bool(s: view str) -&gt; bool fails pub fn parse_string(s: view str) -&gt; str pub fn parse_with&lt;t&gt;(s: view str, f: view str -&gt; result&lt;t, str&gt;) -&gt; t fails pub fn parse_string_bytes(raw: [u8]) -&gt; str fails pub fn parse_i64_bytes(raw: [u8]) -&gt; i64 fails pub fn parse_i32_bytes(raw: [u8]) -&gt; i32 fails pub fn parse_u64_bytes(raw: [u8]) -&gt; u64 fails pub fn parse_u32_bytes(raw: [u8]) -&gt; u32 fails pub fn parse_f64_bytes(raw: [u8]) -&gt; f64 fails pub fn parse_bool_bytes(raw: [u8]) -&gt; bool fails pub fn parse_with_bytes&lt;t&gt;(raw: [u8], f: [u8] -&gt; result&lt;t, str&gt;) -&gt; t fails pub struct valueext"><summary><span class="mod-file">value_ext.blood</span><span class="mod-meta mod-hide-sm">282 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">17 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ValueExt</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_i64(s: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">i64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_i32(s: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">i32</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_u64(s: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_u32(s: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">u32</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_u16(s: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">u16</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_f64(s: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">f64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_bool(s: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">bool</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_string(s: view <span class="tok-type">str</span>) -&gt; <span class="tok-type">str</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_with&lt;T&gt;(s: view <span class="tok-type">str</span>, f: view <span class="tok-type">str</span> -&gt; <span class="tok-type">Result</span>&lt;T, <span class="tok-type">str</span>&gt;) -&gt; T <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_string_bytes(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">str</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_i64_bytes(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">i64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_i32_bytes(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">i32</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_u64_bytes(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_u32_bytes(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u32</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_f64_bytes(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">f64</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_bool_bytes(raw: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_with_bytes&lt;T&gt;(raw: [<span class="tok-type">u8</span>], f: [<span class="tok-type">u8</span>] -&gt; <span class="tok-type">Result</span>&lt;T, <span class="tok-type">str</span>&gt;) -&gt; T <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/lexopt/blob/main/value_ext.blood" rel="noopener">View value_ext.blood on GitHub</a></p></div></details><details class="module-row" data-search="budget_fuzz_tests.blood test suite"><summary><span class="mod-file">budget_fuzz_tests.blood</span><span class="mod-meta mod-hide-sm">410 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/lexopt/blob/main/budget_fuzz_tests.blood" rel="noopener">View budget_fuzz_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="bytes_tests.blood test suite"><summary><span class="mod-file">bytes_tests.blood</span><span class="mod-meta mod-hide-sm">269 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/lexopt/blob/main/bytes_tests.blood" rel="noopener">View bytes_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="edge_cases_tests.blood test suite"><summary><span class="mod-file">edge_cases_tests.blood</span><span class="mod-meta mod-hide-sm">148 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/lexopt/blob/main/edge_cases_tests.blood" rel="noopener">View edge_cases_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="parser_tests.blood test suite"><summary><span class="mod-file">parser_tests.blood</span><span class="mod-meta mod-hide-sm">431 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/lexopt/blob/main/parser_tests.blood" rel="noopener">View parser_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>lexopt</code> will be documented in this file.</p>
+<h2 id="chg-v010---2026-12-31">[v0.1.0] - 2026-12-31<a class="heading-anchor" href="#chg-v010---2026-12-31" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li>Pure Blood <code>v0.0.26</code> port of <code>lexopt 0.3.2</code> (<code>caps: []</code>, <code>0 unsafe</code>, zero external dependencies, freestanding <code>wasm32-unknown-unknown</code> compatible).</li><li>Zero-allocation <code>Parser</code> over borrowed <code>[str]</code> slices (<code>from_iter</code>, <code>from_args</code>, <code>from_slice</code>) plus owned <code>OwnedParser</code> convenience (<code>Parser.from_vec</code>, <code>Parser.from_args_vec</code>).</li><li>Zero-allocation <code>BytesParser</code> over flat packed <code>ArgvSlice</code> buffers (<code>LengthPrefixedU32</code>, <code>LengthPrefixedU16</code>, <code>NulDelimited</code>, <code>Spans</code>) and <code>BytesSliceParser</code> over borrowed <code>[[u8]]</code> slices, preserving arbitrary non-UTF-8 bytes verbatim in values while decoding ill-formed short flags via exact RFC 3629 maximal-subpart replacement (<code>U+FFFD</code>).</li><li>Complete pedantic state machine: clustered short options (<code>-abc</code>), attached/separate values (<code>-oval</code>, <code>-o=val</code>, <code>-o val</code>, <code>--long=val</code>, <code>--long=</code>, <code>--long val</code>), dynamic <code>set_short_equals(bool)</code>, <code>--</code> end-of-options handling, standalone <code>-</code> positional handling, <code>UnexpectedValue</code> on unconsumed attached values, <code>MissingValue</code> with last-option tracking, lazy non-eager <code>values()</code>, <code>optional_value()</code>, <code>raw_args()</code>, <code>try_raw_args()</code>, <code>bin_name()</code>, and <code>state()</code> inspection.</li><li><code>ValueExt</code> typed value parsers (<code>parse_i64</code>, <code>parse_i32</code>, <code>parse_u64</code>, <code>parse_u32</code>, <code>parse_u16</code>, <code>parse_f64</code>, <code>parse_bool</code>, <code>parse_string</code>, <code>parse_with</code>, plus raw-byte <code>*_bytes</code> variants raising <code>Error.NonUnicodeValue</code> on invalid UTF-8).</li><li>Exact <code>lexopt 0.3.2</code> human-readable diagnostics via zero-allocation <code>Error.format_into(mut out)</code> and <code>Error.format()</code>.</li><li>Comprehensive verification suite: all upstream <code>lexopt 0.3.2</code> unit tests, RFC 3629 maximal-subpart &amp; invalid UTF-8 tests, <code>@budget(max_heap_allocs: 0)</code> proofs, and <code>std.Tape</code> property/fuzz tests.</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Systems, Binaries &amp; Infra. Topics: argument-parser, blood, blood-lang, cli, getopt, posix, wasm32, zero-alloc, lexopt.</p>
+        <div class="related-grid"><a class="pkg-card" href="../shell-words/"><div class="pkg-card-top"><span class="pkg-name">shell-words</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Zero-alloc POSIX shell &amp; Windows CommandLineToArgvW word splitting, quoting &amp; ANSI-C escaping with 1:1 shell-words and shlex parity</p></a><a class="pkg-card" href="../resolv-conf/"><div class="pkg-card-top"><span class="pkg-name">resolv-conf</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">POSIX/Linux /etc/resolv.conf DNS resolver config codec: strict IPv4/IPv6+scope parsers, RFC 5952 formatter, all 18 glibc/OpenBSD options, writer &amp; zero-alloc stream</p></a><a class="pkg-card" href="../shellexpand/"><div class="pkg-card-top"><span class="pkg-name">shellexpand</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Shell tilde (~) &amp; env var ($VAR, ${VAR:-default}, $$) expander: u8x32 SIMD scan, zero-alloc *_bytes_into, service EnvLookup, POSIX mode, @budget(max_heap_allocs: 0) &amp; shellexpand 3.1.2 parity</p></a><a class="pkg-card" href="../comfy-table/"><div class="pkg-card-top"><span class="pkg-name">comfy-table</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Unicode-aware terminal table builder &amp; dynamic column layout engine: all 13 presets, modifiers, constraints, CJK/ZWJ wrapping &amp; truncation, ANSI styling &amp; comfy-table 8.0.1 byte-for-byte parity</p></a><a class="pkg-card" href="../casbin/"><div class="pkg-card-top"><span class="pkg-name">casbin</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Apache Casbin PERM authorization engine (ACL, RBAC, RBAC with domains, ABAC, priority, keyMatch/ipMatch/globMatch/regexMatch)</p></a><a class="pkg-card" href="../purl-cpe/"><div class="pkg-card-top"><span class="pkg-name">purl-cpe</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Package URL (purl-spec) and NIST CPE 2.3 (FS/URI + matcher) parser, validator, and canonicalizer for SBOMs</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../i-overlay/"><span class="pager-dir">Previous package</span><span class="pager-name">i-overlay</span></a><a class="next" href="../paseto/"><span class="pager-dir">Next package</span><span class="pager-name">paseto</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: MIT.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>

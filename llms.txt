@@ -1,0 +1,21 @@
+# lexopt (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) minimalist pedantic POSIX/GNU CLI argument parser: borrowed-slice & flat packed argv bytes parsers, 100% @budget(max_heap_allocs: 0) & lexopt 0.3.2 parity
+
+- Version: v0.1.0
+- Package name: lexopt
+- Install: `blood pkg add github:Blood-Libs/lexopt@v0.1.0`
+- License: MIT
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Systems, Binaries & Infra
+- Repository: https://github.com/Blood-Libs/lexopt
+- Docs: https://blood-libs.github.io/lexopt/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Modules (6 source files, 3423 LOC, 26 pub fn)
+- `bytes_parser.blood` (427 LOC, 0 pub fn, 1 pub types)
+- `parser.blood` (464 LOC, 0 pub fn, 2 pub types)
+- `slice_bytes_parser.blood` (334 LOC, 0 pub fn, 1 pub types)
+- `types.blood` (303 LOC, 0 pub fn, 11 pub types)
+- `utf8.blood` (355 LOC, 9 pub fn, 2 pub types)
+- `value_ext.blood` (282 LOC, 17 pub fn, 1 pub types)
