@@ -1,5 +1,14 @@
 # lexopt (Blood)
 
+<!-- blood-libs:header:start -->
+<p align="left"><a href="https://github.com/Blood-Libs/lexopt/actions/workflows/ci.yml"><img src="https://github.com/Blood-Libs/lexopt/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg" alt="Blood v0.0.26"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg" alt="caps: []"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg" alt="0 unsafe"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg" alt="wasm32 0 imports"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-mit.svg" alt="MIT"></p>
+
+> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/lexopt@v0.1.0`
+> **Docs & Benchmarks:** [blood-libs.github.io/lexopt/](https://blood-libs.github.io/lexopt/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Parsers, Queries & Languages
+
+> CI-verified on BIR VM + native LLVM x86_64. Benchmark vs Rust `1.101` queued for suite `v0.34.0`.
+<!-- blood-libs:header:end -->
+
 A minimalist, pedantic POSIX/GNU command-line argument parser written in 100% pure
 Blood (`v0.0.26`), faithful to [`lexopt 0.3.2`](https://github.com/blyxxyz/lexopt)
 with **zero heap allocations** (`@budget(max_heap_allocs: 0)`) across borrowed-slice
